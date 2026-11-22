@@ -294,6 +294,13 @@ public class JohnTeleOp extends LinearOpMode {
     public static double PRESPIN_MARGIN_DEG = 10.0;
     /** Keep spinning this long after leaving the zone (driving along its edge). */
     public static double PRESPIN_HOLD_S = 3.0;
+    /**
+     * After a shot is cancelled (A let go, the sticks), keep the flywheel spinning this long, so a
+     * new press does not start from a coasting flywheel. Day 2 (2026-11-15): 30 of 49 "A let go"
+     * cancels were pressed again within 2 s; the ones 0.5-3 s later had lost 300-1100 RPM (it coasts
+     * down at about 550 RPM/s), 0.3-1 s of spin-up each. 0 = off.
+     */
+    public static double SPIN_HOLD_AFTER_CANCEL_S = 3.0;
 
     private enum Shot { IDLE, MOVE, AIM, FIRE }
 
@@ -321,6 +328,7 @@ public class JohnTeleOp extends LinearOpMode {
     private boolean prespin;
     private boolean leftTriggerWas;
     private double prespinUntilS = -1;
+    private double spinHoldUntilS = -1;
 
     @Override
     public void runOpMode() {
@@ -736,12 +744,14 @@ public class JohnTeleOp extends LinearOpMode {
                 if (shot != Shot.IDLE) {
                     cancelShot("cancelled: A let go");
                     event = "shot cancelled: A let go";
+                    spinHoldUntilS = clock.seconds() + SPIN_HOLD_AFTER_CANCEL_S;
                 }
                 shotLatched = false;
             }
             if (shot != Shot.IDLE && sticksMoved) {
                 cancelShot("cancelled: driver took over");
                 event = "shot cancelled: sticks";
+                spinHoldUntilS = clock.seconds() + SPIN_HOLD_AFTER_CANCEL_S;
             }
             if (shot != Shot.IDLE && watchdog.lost()) {
                 cancelShot("cancelled: odometry lost");
@@ -1001,7 +1011,8 @@ public class JohnTeleOp extends LinearOpMode {
             if (spinEvent != null) {
                 event = event == null ? spinEvent : event + "; " + spinEvent;
             }
-            shooter.setSpin(shot != Shot.IDLE || visionShot || prespin);
+            boolean spinHold = clock.seconds() < spinHoldUntilS;   // just after a cancel: keep it spinning
+            shooter.setSpin(shot != Shot.IDLE || visionShot || prespin || spinHold);
             String shooterEvent = shooter.update();
             if (shooterEvent != null) {
                 event = event == null ? shooterEvent : event + "; " + shooterEvent;
@@ -1103,6 +1114,12 @@ public class JohnTeleOp extends LinearOpMode {
             if (moveGoal != null && shot == Shot.MOVE) {
                 Drawing.drawRobotOutline(packet.fieldOverlay(), moveGoal, "orange", "shoot here");
             }
+            // Numbers for the Dashboard's Graph view (practice only: the Dashboard is off in matches)
+            packet.put("flywheelRpm", shooter.flywheel().rpm());
+            packet.put("flywheelTargetRpm", shooter.flywheel().isOn() ? shooter.flywheel().targetRpm() : 0.0);
+            packet.put("flywheelTrim", shooter.flywheel().trim());
+            packet.put("batteryV", shooter.flywheel().voltage());
+            packet.put("indexerSteps", shooter.indexer().stepCount());
             dashboard.sendTelemetryPacket(packet);
 
             Object[] cam = TagLocalizer.logCheck(frame, pose);   // odometry check (camera position, odometry heading)

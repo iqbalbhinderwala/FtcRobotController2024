@@ -117,6 +117,12 @@ public class Flywheel {
     public static double TRIM_GAIN = 1.5;
     /** Frozen while more than this below the target (a ball dip) and TRIM_HOLDOFF_MS after it / a boost. */
     public static double TRIM_FREEZE_BELOW_RPM = 60;
+    /**
+     * ... but only for this long: a ball's dip recovers in about 0.2-0.5 s. Below for longer is not a
+     * dip but a flywheel that holds too slow (F too low), and the trim corrects it. Without this limit
+     * the trim stayed frozen at 70-160 RPM under the target for 11 s (Mechanism Test r1189).
+     */
+    public static double TRIM_DIP_MS = 700;
     public static double TRIM_HOLDOFF_MS = 500;
     public static double TRIM_MIN = 0.8;
     public static double TRIM_MAX = 1.1;
@@ -133,6 +139,8 @@ public class Flywheel {
     private final HardwareMap hardwareMap;
     private final ElapsedTime onFor = new ElapsedTime();
     private final ElapsedTime voltageTimer = new ElapsedTime();
+    /** How long the speed has been more than TRIM_FREEZE_BELOW_RPM under the target. */
+    private final ElapsedTime belowSince = new ElapsedTime();
 
     private boolean on;
     private double targetRpm = DEFAULT_TARGET_RPM;
@@ -338,8 +346,12 @@ public class Flywheel {
     private void updateTrim(boolean closedLoop) {
         double dt = Math.min(0.1, trimTimer.seconds());
         trimTimer.reset();
-        boolean steady = TRIM && closedLoop && on && !boosting && targetRpm > 0
-                && rpm >= targetRpm - TRIM_FREEZE_BELOW_RPM;
+        boolean running = TRIM && closedLoop && on && !boosting && targetRpm > 0;
+        boolean low = rpm < targetRpm - TRIM_FREEZE_BELOW_RPM;
+        if (!low) {
+            belowSince.reset();
+        }
+        boolean steady = running && (!low || belowSince.milliseconds() >= TRIM_DIP_MS);   // a long "dip" is a slow flywheel
         if (!steady) {
             sinceDisturbed.reset();
             return;

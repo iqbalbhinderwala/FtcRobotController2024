@@ -70,7 +70,7 @@ public class MechanismTest extends LinearOpMode {
     private enum ShootPhase { IDLE, SPIN_UP, STEP, INTERVAL }
 
     private static final String LOG_HEADER = "t_s,intakes,intake_a_amps,intake_b_amps,"
-            + "flywheel_on,flywheel_mode,flywheel_target_rpm,flywheel_rpm,flywheel_ticks,flywheel_power,flywheel_amps,voltage,"
+            + "flywheel_on,flywheel_mode,flywheel_target_rpm,flywheel_rpm,flywheel_ticks,flywheel_power,flywheel_amps,voltage,flywheel_trim,"
             + "indexer_step,indexer_target_deg,"
             + "indexer_deg,indexer_busy,indexer_amps,indexer_state,indexer_jams,event";
 
@@ -256,13 +256,15 @@ public class MechanismTest extends LinearOpMode {
             TelemetryPacket packet = new TelemetryPacket();
             packet.put("flywheelTargetRpm", flywheel.isOn() ? flywheel.targetRpm() : 0.0);
             packet.put("flywheelRpm", flywheel.rpm());
+            packet.put("flywheelTrim", flywheel.trim());   // 1 = F as calibrated; below 1 = it needs less power (warm)
+            packet.put("batteryV", flywheel.voltage());
             packet.put("flywheelTicks", flywheelTicks);
             packet.put("indexerDeg", indexer.degrees());
             dashboard.sendTelemetryPacket(packet);
 
             log.row(clock.seconds(), intakes, ampsA, ampsB, flywheel.isOn() ? 1 : 0, flywheel.mode(),
                     flywheel.isOn() ? flywheel.targetRpm() : 0.0, flywheel.rpm(), flywheelTicks, flywheel.power(),
-                    ampsFly, flywheel.voltage(), indexer.stepCount(), indexer.targetDegrees(),
+                    ampsFly, flywheel.voltage(), flywheel.trim(), indexer.stepCount(), indexer.targetDegrees(),
                     indexer.degrees(), indexer.busy() ? 1 : 0, ampsIdx, indexer.state(), indexer.jams(), event);
         }
         intakeA.setPower(0);
