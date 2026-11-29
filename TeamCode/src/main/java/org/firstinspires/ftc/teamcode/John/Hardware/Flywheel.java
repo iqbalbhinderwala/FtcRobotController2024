@@ -106,8 +106,12 @@ public class Flywheel {
      * John v2 (gear belt, 1:1 pulleys), r1057 at 13.15 V: RPM = 4767 x power - 1020 (0.3 / 0.4 / 0.5
      * -> 400 / 905 / 1354), so holding 2300 needs 0.696 -> F 23.31 at 12 V (+24%: the gear belt
      * takes more power to turn; full power still reaches ~3700 RPM).
+     * John v3 (new, lighter flywheel), Flywheel Warm-up Test r1247 (2026-11-28, ~11.9 V):
+     * RPM = ~4650 x power - 470 at 12 V (0.6 / 0.7 / 0.8 -> 2299-2349 / 2775-2880 / 3220-3299),
+     * holding 2300 needs 0.586-0.599 -> F 17.88 warm / 18.29 cold; 2600 needs ~0.65-0.66 -> F 17.5-17.9.
+     * No real warm-up drift (flat ~2350 RPM for 3 min at fixed power).
      */
-    public static double F = 23.31;
+    public static double F = 17.9;
     /** Holding trim on F (see the class comment). */
     public static boolean TRIM = true;
     /**
