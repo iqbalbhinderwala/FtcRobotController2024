@@ -14,13 +14,18 @@ import java.util.regex.Pattern;
 
 /**
  * Small CSV logger for reviewing runs offline. Writes to
- * /sdcard/FIRST/john_v2_logs/r<run>_<name>_<time>.csv on the Control Hub; copy with:
- *   adb pull /sdcard/FIRST/john_v2_logs
+ * /sdcard/FIRST/john_v3_logs/r<run>_<name>_<time>.csv on the Control Hub; copy with:
+ *   adb pull /sdcard/FIRST/john_v3_logs
  *
  * John v2 (the rebuild for the second competition, 2026-11) logs to its own folder, FOLDER, with run
  * numbers from FIRST_RUN, so its logs never mix with v1's (/sdcard/FIRST/john_logs, r0001-r0288):
  * the shooter, intakes and wiring changed, and v1 data (e.g. Shot Calibration coverage) does not
- * apply. A v3 would get the next folder and FIRST_RUN 2001.
+ * apply.
+ *
+ * John v3 (2026-11-28: new, lighter flywheel; a gravity indexer may follow) logs to john_v3_logs from
+ * r3001, so its flywheel and shot stats never mix with v2's (/sdcard/FIRST/john_v2_logs, r1001-r1222).
+ * The first v3 runs, all of 2026-11-28 (r1223-r1247), were logged in the v2 folder before this change;
+ * they are archived with v3 on the PC (C:\ftc\john_v3_logs\2026-11-28).
  *
  * The Control Hub has no battery-backed clock: its time restarts at 1969-12-31 on every boot, so
  * times repeat across boots. The run number does not: it is one more than the highest run number
@@ -31,9 +36,9 @@ import java.util.regex.Pattern;
 public class CsvLog {
 
     /** This robot version's log folder under /sdcard/FIRST. */
-    public static final String FOLDER = "john_v2_logs";
-    /** Its first run number (v1 ran r0001-r0288). */
-    public static final int FIRST_RUN = 1001;
+    public static final String FOLDER = "john_v3_logs";
+    /** Its first run number (v1 ran r0001-r0288, v2 r1001-r1222). */
+    public static final int FIRST_RUN = 3001;
 
     private static final int FLUSH_EVERY_ROWS = 25;
     private static final Pattern RUN_NUMBER = Pattern.compile("^r(\\d+)_");

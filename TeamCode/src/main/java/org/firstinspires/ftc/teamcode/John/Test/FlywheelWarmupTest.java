@@ -32,7 +32,7 @@ import java.util.Locale;
  * 4. RESULT: cold F, warm F, the change in %, the RPM climb during the hold, and how long it took to
  *    get 90% of the way (the warm-up time). Shown on the Driver Station and logged as the last event.
  *
- * Logged to /sdcard/FIRST/john_v2_logs/r<run>_john_flywheel_warmup_<time>.csv. A (or STOP) aborts.
+ * Logged to /sdcard/FIRST/john_v3_logs/r<run>_john_flywheel_warmup_<time>.csv. A (or STOP) aborts.
  * The Dashboard graph (flywheelRpm, flywheelPower12V, batteryV) is only for watching.
  */
 @Config("JohnFlywheelWarmup")

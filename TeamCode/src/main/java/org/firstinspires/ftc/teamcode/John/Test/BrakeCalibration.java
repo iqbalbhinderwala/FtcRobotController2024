@@ -46,7 +46,7 @@ import java.util.Locale;
  * one end. With only 60" use DISTANCE_IN 30 (start ~8" from the end). He goes first toward intake B
  * (forward) or toward the shooter side (strafe).
  * B aborts. The fit is shown at the end; copy it into Pedro/Constants.java.
- * Logged to /sdcard/FIRST/john_v2_logs/r<run>_john_brake_cal_<time>.csv (one row per trial).
+ * Logged to /sdcard/FIRST/john_v3_logs/r<run>_john_brake_cal_<time>.csv (one row per trial).
  */
 @Config("JohnBrakeCalibration")
 @TeleOp(name = "[John] Brake Calibration", group = "JohnTest")
