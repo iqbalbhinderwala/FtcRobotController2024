@@ -28,6 +28,16 @@ import org.firstinspires.ftc.teamcode.John.Util.CsvLog;
  * the center with a heading within REBOOT_HEADING_DEG of 0, after being elsewhere, is a bad read or
  * a reboot, at any pause length.
  *
+ * One impossible read (a jump) is a GLITCH, not a pause: 2026-11-15 (match 6, r1179/r1180) one read
+ * had x = 3.2 in instead of 51.2 (one byte of the I2C transfer garbled: the float's exponent byte,
+ * x / 16; y and heading fine), flagged FAULT_BAD_READ. That read used to be taken as the last good
+ * pose, so the correct reads after it looked like the jump and the drive stopped for 0.46 s. Now:
+ *  - a jump read is skipped: the drive is stopped for that loop only (~30 ms), and it never becomes
+ *    the last good pose; FAULT_BAD_READ reads are checked for jumps too and never become it either;
+ *  - if RESUME_LOOPS reads in a row all jump from the last good pose but agree with each other, the
+ *    last good pose was the wrong one (the Pinpoint keeps tracking): RE-ANCHORED on the new reads;
+ *  - jump reads that do not agree with each other for GLITCH_PAUSE_LOOPS loops: PAUSED as below.
+ *
  * States:
  *  - OK: nothing to do.
  *  - PAUSED: after a bad read the drive motors are set to zero power every loop (not braked), but
@@ -57,6 +67,8 @@ public class OdometryWatchdog {
 
     public static int BAD_READ_LOOPS = 5;
     public static int RESUME_LOOPS = 3;
+    /** Jump reads in a row (not agreeing with each other) before a glitch becomes a PAUSE. */
+    public static int GLITCH_PAUSE_LOOPS = 3;
     /**
      * Longest pause before LOST. Glitches seen so far lasted 0.15 s and 0.47 s, and resumed on the
      * true pose. A reboot is caught by the field-center check at any length, so this can be long.
@@ -95,6 +107,16 @@ public class OdometryWatchdog {
     private int badReads;
     private int goodStreak;
     private int pauses;
+    // Set by judge(): this read failed only the continuity check / came flagged FAULT_BAD_READ
+    private boolean jumpOnly;
+    private boolean staleRead;
+    // Jump reads: how many in a row, and how many of them agree with each other (re-anchor)
+    private int jumpStreak;
+    private int agreeing;
+    private Pose lastJump;
+    private double lastJumpS;
+    private int glitches;
+    private int reanchors;
 
     private static final String LOG_HEADER = "t_s,event,state,pinpoint_status,pinpoint_loop_us,x,y,h_deg,"
             + "last_good_x,last_good_y,last_good_h_deg,since_last_good_ms,pause_ms,"
@@ -130,12 +152,49 @@ public class OdometryWatchdog {
         Pose pose = follower.pose();
         String problem = judge(pose, now);
 
+        if (!problem.isEmpty() && jumpOnly) {
+            // A pose that cannot be reached from the last good one: a glitch, or the last good was wrong
+            boolean agrees = lastJump != null && continuous(lastJump, lastJumpS, pose, now);
+            agreeing = agrees ? agreeing + 1 : 1;
+            jumpStreak++;
+            lastJump = pose;
+            lastJumpS = now;
+            if (agreeing >= RESUME_LOOPS) {
+                reanchors++;
+                logEvent(now, "RE-ANCHORED", pose, String.format("%d reads agree with each other, not with the last "
+                        + "good pose: that one was wrong (%s)", agreeing, problem));
+                lastGood = pose;
+                lastGoodS = now;
+                jumpStreak = 0;
+                agreeing = 0;
+                lastJump = null;
+                if (state == State.PAUSED) {
+                    state = State.OK;
+                    lastPauseMs = (now - pausedAtS) * 1000.0;
+                }
+                return state;
+            }
+            if (state == State.OK && jumpStreak < GLITCH_PAUSE_LOOPS) {
+                glitches++;
+                logEvent(now, "glitch", pose, problem + ": skipped (drive stopped this loop)");
+                follower.drivetrain.stop();
+                return state;
+            }
+            // else: several jumps that do not agree: pause (below)
+        } else if (problem.isEmpty()) {
+            jumpStreak = 0;
+            agreeing = 0;
+            lastJump = null;
+        }
+
         if (problem.isEmpty()) {
             if (state == State.PAUSED) {
                 logEvent(now, "good_read", pose, "");   // the good reads that lead to RESUMED
             }
-            lastGood = pose;
-            lastGoodS = now;
+            if (!staleRead) {   // a FAULT_BAD_READ read never becomes the reference
+                lastGood = pose;
+                lastGoodS = now;
+            }
             Velocity v = follower.velocity();
             if (v != null) {
                 lastGoodSpeed = Math.hypot(v.vx, v.vy);
@@ -185,17 +244,24 @@ public class OdometryWatchdog {
 
     /** "" when this read is good, else why not. */
     private String judge(Pose pose, double now) {
+        jumpOnly = false;
+        staleRead = false;
         GoBildaPinpointDriver.DeviceStatus status = pinpoint.getDeviceStatus();
         if (status == GoBildaPinpointDriver.DeviceStatus.FAULT_BAD_READ) {
-            // The driver kept the last good values: stale but sane, unless it keeps happening
-            return ++badReads >= BAD_READ_LOOPS ? "Pinpoint bad I2C reads for " + badReads + " loops" : "";
+            // The driver says it kept the last good values, but a garbled field can still come through
+            // (match 6: x / 16): checked for a jump below, and never taken as the last good pose
+            if (++badReads >= BAD_READ_LOOPS) {
+                return "Pinpoint bad I2C reads for " + badReads + " loops";
+            }
+            staleRead = true;
+        } else {
+            badReads = 0;
         }
-        badReads = 0;
-        if (status != GoBildaPinpointDriver.DeviceStatus.READY) {
+        if (!staleRead && status != GoBildaPinpointDriver.DeviceStatus.READY) {
             return "Pinpoint status " + status;
         }
         int loopUs = pinpoint.getLoopTime();
-        if (loopUs < MIN_LOOP_US || loopUs > MAX_LOOP_US) {
+        if (!staleRead && (loopUs < MIN_LOOP_US || loopUs > MAX_LOOP_US)) {
             return "Pinpoint loop time " + loopUs + " us";
         }
         if (Double.isNaN(pose.x()) || Double.isNaN(pose.y()) || Double.isNaN(pose.heading())) {
@@ -214,10 +280,29 @@ public class OdometryWatchdog {
             double moved = Math.hypot(pose.x() - lastGood.x(), pose.y() - lastGood.y());
             double turned = Math.abs(Math.toDegrees(normalize(pose.heading() - lastGood.heading())));
             if (moved > MAX_SPEED_IN_S * dt + JUMP_MARGIN_IN || turned > MAX_TURN_DEG_S * dt + JUMP_MARGIN_DEG) {
-                return String.format("Pinpoint pose jumped %.1f in / %.0f deg in %.0f ms", moved, turned, dt * 1000.0);
+                jumpOnly = true;
+                return String.format("Pinpoint pose jumped %.1f in / %.0f deg in %.0f ms%s", moved, turned, dt * 1000.0,
+                        staleRead ? " (FAULT_BAD_READ)" : "");
             }
         }
         return "";
+    }
+
+    /** b could follow a in the time between them (the same limits as the jump check). */
+    private static boolean continuous(Pose a, double aS, Pose b, double bS) {
+        double dt = Math.max(0.0, bS - aS);
+        double moved = Math.hypot(b.x() - a.x(), b.y() - a.y());
+        double turned = Math.abs(Math.toDegrees(normalize(b.heading() - a.heading())));
+        return moved <= MAX_SPEED_IN_S * dt + JUMP_MARGIN_IN && turned <= MAX_TURN_DEG_S * dt + JUMP_MARGIN_DEG;
+    }
+
+    /** Single bad reads skipped (glitches) and re-anchors since the start. */
+    public int glitches() {
+        return glitches;
+    }
+
+    public int reanchors() {
+        return reanchors;
     }
 
     /** One row in the event log (created at the first event), flushed at once. */
