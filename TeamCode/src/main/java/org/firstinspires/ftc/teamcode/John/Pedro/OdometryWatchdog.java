@@ -296,6 +296,20 @@ public class OdometryWatchdog {
         return moved <= MAX_SPEED_IN_S * dt + JUMP_MARGIN_IN && turned <= MAX_TURN_DEG_S * dt + JUMP_MARGIN_DEG;
     }
 
+    /**
+     * The Pinpoint's raw readings from its last update (no extra I2C read), for the match logs:
+     * {forward pod ticks, strafe pod ticks, velocity x, y (in/s, field), turn rate (deg/s), loop time
+     * (us)}. The raw pod counts show a pod that skips or bounces (e.g. on Auto's fast crossings, where
+     * the odometry drifted 3-5 in on day 2), which the fused pose hides.
+     */
+    public Object[] podReadings() {
+        return new Object[]{pinpoint.getEncoderX(), pinpoint.getEncoderY(),
+                pinpoint.getVelX(org.firstinspires.ftc.robotcore.external.navigation.DistanceUnit.INCH),
+                pinpoint.getVelY(org.firstinspires.ftc.robotcore.external.navigation.DistanceUnit.INCH),
+                pinpoint.getHeadingVelocity(org.firstinspires.ftc.robotcore.external.navigation.UnnormalizedAngleUnit.DEGREES),
+                pinpoint.getLoopTime()};
+    }
+
     /** Single bad reads skipped (glitches) and re-anchors since the start. */
     public int glitches() {
         return glitches;
