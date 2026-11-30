@@ -89,6 +89,38 @@ public class Intake {
         }
     }
 
+    /**
+     * Intake A's encoder speed, ticks per second (+ = pulling in; 0 without the encoder cable). John v3
+     * (2026-11-30): encoders being added, to see each ball come in as a load on the intake (v3 plan,
+     * step 5e). With bulk reads (HubReads) this costs no extra hub call.
+     */
+    public double velocityA() {
+        return intakeA.getVelocity();
+    }
+
+    /** Intake B's encoder speed, ticks per second (+ = pulling in; 0 without the encoder cable). */
+    public double velocityB() {
+        return intakeB.getVelocity();
+    }
+
+    /** Motor current, amps (each read is its own hub call: not part of the bulk read). */
+    public double ampsA() {
+        return intakeA.getCurrent(org.firstinspires.ftc.robotcore.external.navigation.CurrentUnit.AMPS);
+    }
+
+    public double ampsB() {
+        return intakeB.getCurrent(org.firstinspires.ftc.robotcore.external.navigation.CurrentUnit.AMPS);
+    }
+
+    /** Last power sent to A / B (+ = in). */
+    public double powerA() {
+        return sentA;
+    }
+
+    public double powerB() {
+        return sentB;
+    }
+
     public String status() {
         return status;
     }

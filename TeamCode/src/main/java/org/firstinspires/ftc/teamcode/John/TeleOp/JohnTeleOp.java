@@ -136,7 +136,8 @@ import java.util.Locale;
  *                          Driving toward an intake end runs only that intake; standing still (or
  *                          sideways) both
  *   left stick button      robot-centric: switch the stick's forward end (intake B / intake A)
- *   Y                      indexer one step (90 deg) backward, to clear a jam by hand (not while firing)
+ *   Y                      indexer GATE (single prong): close it (also clears STUCK); STEPS (v2): one step
+ *                          (90 deg) backward, to clear a jam by hand. Not while firing
  *   X                      flywheel pre-spin on / off (off at the start; see PRESPIN_IN_ZONE)
  *   left trigger           sticks linear / curved (linear at the start; see CURVED_DRIVE)
  *   right trigger          defender brace: a short press (let go within DEFENDER_BLOCK_HOLD_MS) folds it
@@ -315,7 +316,7 @@ public class JohnTeleOp extends LinearOpMode {
 
     private static final String LOG_HEADER = "t_s,shot,x,y,h_deg,aim_deg,target_x,target_y,target_src,"
             + "distance,rpm_target,rpm,flywheel_mode,indexer_step,tags,up_cell,watchdog,"
-            + "stick_fwd,stick_left,stick_turn,heading_hold_deg,battery_v,cam_x,cam_y,cam_err_in,intake,event";
+            + "stick_fwd,stick_left,stick_turn,heading_hold_deg,battery_v,cam_x,cam_y,cam_err_in,intake,intake_a_tps,intake_b_tps,event";
 
     private Follower follower;
     private ForesightConfig foresight;
@@ -1158,7 +1159,7 @@ public class JohnTeleOp extends LinearOpMode {
                     shooter.flywheel().mode(), shooter.indexer().stepCount(), frame == null ? null : frame.ids(),
                     tracker.upCellName(), state, stickFwd, stickLeft, stickTurn,
                     Double.isNaN(headingHold) ? null : Math.toDegrees(headingHold), shooter.flywheel().voltage(),
-                    cam[0], cam[1], cam[2], intake.status(), event);
+                    cam[0], cam[1], cam[2], intake.status(), intake.velocityA(), intake.velocityB(), event);
         }
         shooter.stop();
         intake.off();
