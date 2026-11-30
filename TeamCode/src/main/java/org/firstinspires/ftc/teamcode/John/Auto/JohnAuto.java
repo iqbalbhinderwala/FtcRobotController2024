@@ -37,6 +37,7 @@ import org.firstinspires.ftc.teamcode.John.Pedro.PathWatcher;
 import org.firstinspires.ftc.teamcode.John.RobotGeometry;
 import org.firstinspires.ftc.teamcode.John.ShootingZone;
 import org.firstinspires.ftc.teamcode.John.Util.CsvLog;
+import org.firstinspires.ftc.teamcode.John.Util.HubReads;
 import org.firstinspires.ftc.teamcode.John.Vision.CellTracker;
 import org.firstinspires.ftc.teamcode.John.Vision.HiveCamera;
 import org.firstinspires.ftc.teamcode.John.Vision.HiveTags;
@@ -481,6 +482,7 @@ public class JohnAuto extends LinearOpMode {
         FtcDashboard dashboard = FtcDashboard.getInstance();
         telemetry = new MultipleTelemetry(telemetry, dashboard.getTelemetry());
 
+        HubReads hubs = new HubReads(hardwareMap);   // bulk reads: clear() at the top of each loop
         foresight = Constants.foresightConfig();
         follower = Constants.create(hardwareMap, foresight);
         watchdog = new OdometryWatchdog(hardwareMap, "auto");
@@ -501,6 +503,7 @@ public class JohnAuto extends LinearOpMode {
         int initFrames = 0;
         int initFramesWithTags = 0;
         while (opModeInInit()) {
+            hubs.clear();
             Pose wall = settings.startPose();
             HiveCamera.Frame initFrame = camera.poll();
             if (initFrame != null) {
@@ -602,6 +605,7 @@ public class JohnAuto extends LinearOpMode {
 
         lastLoopS = clock.seconds();
         while (opModeIsActive()) {
+            hubs.clear();
             double nowS = clock.seconds();
             if (STEP_MODE && step.startsWith("press Y")) {
                 waitedS += nowS - lastLoopS;   // waiting for Y is not autonomous time
@@ -1740,10 +1744,14 @@ public class JohnAuto extends LinearOpMode {
         log.row(clock.seconds(), step, p.x(), p.y(), Math.toDegrees(p.heading()), follower.mode(),
                 shooter.status(), intake.status(), t[0], t[1], tracker.source(), tracker.upCellName(),
                 frame == null ? null : frame.ids(), watchdog.state(), shooter.indexer().degrees(),
-                shooter.indexer().targetDegrees(), shooter.indexer().amps(), cam[0], cam[1], cam[2],
+                shooter.indexer().targetDegrees(), nullIfNaN(shooter.indexer().lastAmps()), cam[0], cam[1], cam[2],
                 tracker.hiveStateName(), Double.isNaN(tracker.upHeight()) ? null : tracker.upHeight(),
-                fw.rpm(), fw.isOn() ? fw.targetRpm() : 0.0, fw.mode(), fw.isOn() ? fw.amps() : null,
+                fw.rpm(), fw.isOn() ? fw.targetRpm() : 0.0, fw.mode(), fw.isOn() ? nullIfNaN(fw.lastAmps()) : null,
                 fw.effectiveF(), fw.voltage(), event);
+    }
+
+    private static Double nullIfNaN(double v) {
+        return Double.isNaN(v) ? null : v;
     }
 
     private void logEvent(String event) {

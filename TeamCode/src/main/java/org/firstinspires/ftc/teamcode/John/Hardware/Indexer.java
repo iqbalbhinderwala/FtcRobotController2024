@@ -100,6 +100,11 @@ public class Indexer {
     private double backoffTargetDeg;
     private double phaseStartMs;
     private String event;
+    // What was last sent to the hub, so drive() writes only on a change (each write is a hub round trip)
+    private int targetSent = Integer.MIN_VALUE;
+    private double powerSent = Double.NaN;
+    private boolean runToPosition = true;
+    private double lastAmps = Double.NaN;
 
     public Indexer(HardwareMap hardwareMap) {
         motor = hardwareMap.get(DcMotorEx.class, "indexer");
@@ -129,6 +134,7 @@ public class Indexer {
     /** Reads the position, handles jams and drives toward the target. Call every loop. */
     public void update() {
         event = null;
+        lastAmps = Double.NaN;   // only read this loop while a step is under way
         degrees = motor.getCurrentPosition() / TICKS_PER_REV * 360.0;
         double now = timer.milliseconds();
         int target = targetTicks();
@@ -222,15 +228,23 @@ public class Indexer {
     }
 
     private void drive(int targetTicks, double power) {
-        motor.setTargetPosition(targetTicks);
-        if (motor.getMode() != DcMotor.RunMode.RUN_TO_POSITION) {
-            motor.setMode(DcMotor.RunMode.RUN_TO_POSITION);
+        if (targetTicks != targetSent) {
+            motor.setTargetPosition(targetTicks);
+            targetSent = targetTicks;
         }
-        motor.setPower(power);
+        if (!runToPosition) {
+            motor.setMode(DcMotor.RunMode.RUN_TO_POSITION);
+            runToPosition = true;
+        }
+        if (power != powerSent) {
+            motor.setPower(power);
+            powerSent = power;
+        }
     }
 
     public void stop() {
         motor.setPower(0);
+        powerSent = 0;
     }
 
     private int targetTicks() {
@@ -287,6 +301,12 @@ public class Indexer {
     }
 
     public double amps() {
-        return motor.getCurrent(CurrentUnit.AMPS);
+        lastAmps = motor.getCurrent(CurrentUnit.AMPS);
+        return lastAmps;
+    }
+
+    /** The current read this loop, if any (no hub read; NaN if not read): for the logs. */
+    public double lastAmps() {
+        return lastAmps;
     }
 }

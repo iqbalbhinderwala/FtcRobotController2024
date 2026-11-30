@@ -37,6 +37,8 @@ public class Intake {
 
     private final DcMotorEx intakeA;
     private final DcMotorEx intakeB;
+    private double sentA = Double.NaN;
+    private double sentB = Double.NaN;
     private String status = "off";
 
     public Intake(HardwareMap hardwareMap) {
@@ -76,8 +78,15 @@ public class Intake {
     private void apply(double a, double b) {
         intakeA.setDirection(A_REVERSED ? DcMotorSimple.Direction.REVERSE : DcMotorSimple.Direction.FORWARD);
         intakeB.setDirection(B_REVERSED ? DcMotorSimple.Direction.REVERSE : DcMotorSimple.Direction.FORWARD);
-        intakeA.setPower(a);
-        intakeB.setPower(b);
+        // Write only on a change: TeleOp calls this every loop, and each write is a hub round trip
+        if (a != sentA) {
+            intakeA.setPower(a);
+            sentA = a;
+        }
+        if (b != sentB) {
+            intakeB.setPower(b);
+            sentB = b;
+        }
     }
 
     public String status() {

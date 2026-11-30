@@ -33,6 +33,7 @@ import org.firstinspires.ftc.teamcode.John.Pedro.PathWatcher;
 import org.firstinspires.ftc.teamcode.John.RobotGeometry;
 import org.firstinspires.ftc.teamcode.John.ShootingZone;
 import org.firstinspires.ftc.teamcode.John.Util.CsvLog;
+import org.firstinspires.ftc.teamcode.John.Util.HubReads;
 import org.firstinspires.ftc.teamcode.John.Vision.CellTracker;
 import org.firstinspires.ftc.teamcode.John.Vision.HiveCamera;
 import org.firstinspires.ftc.teamcode.John.Vision.HiveTags;
@@ -347,6 +348,7 @@ public class JohnTeleOp extends LinearOpMode {
         FtcDashboard dashboard = FtcDashboard.getInstance();
         telemetry = new MultipleTelemetry(telemetry, dashboard.getTelemetry());
 
+        HubReads hubs = new HubReads(hardwareMap);   // bulk reads: clear() at the top of each loop
         foresight = Constants.foresightConfig();
         follower = Constants.create(hardwareMap, foresight);
         watcher = new PathWatcher(follower, e -> { });
@@ -394,6 +396,7 @@ public class JohnTeleOp extends LinearOpMode {
         int initFrames = 0;
         int initFramesWithTags = 0;
         while (opModeInInit()) {
+            hubs.clear();
             // The alliance comes from Game Setup; B / X only without one (B is "intake reverse" in the
             // TeleOp, and pressed by habit in INIT it flipped the alliance: r0132)
             boolean pickRed = gamepad1.bWasPressed(), pickBlue = gamepad1.xWasPressed();
@@ -579,6 +582,7 @@ public class JohnTeleOp extends LinearOpMode {
                         startUnknown ? "; START POSE UNKNOWN" : ""));
 
         while (opModeIsActive()) {
+            hubs.clear();
             String event = null;
             // Held buttons run the automated actions; pressed (edge) buttons toggle / step
             boolean shootHeld = gamepad1.a;

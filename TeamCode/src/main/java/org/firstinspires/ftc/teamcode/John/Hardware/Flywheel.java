@@ -163,6 +163,12 @@ public class Flywheel {
     private double power;
     private double voltage = NOMINAL_VOLTAGE;
     private double[] appliedPidf;
+    // What was last sent to the hub, so update() writes only on a change (each write is a hub round trip)
+    private DcMotor.RunMode modeSet = DcMotor.RunMode.RUN_USING_ENCODER;
+    private double powerSent = Double.NaN;
+    private double velocitySent = Double.NaN;
+    private int powerReads;
+    private double lastAmps = Double.NaN;
     private String event;
     /** Calibration: raw open-loop power instead of the normal control, or null. */
     private Double manualPower;
@@ -221,6 +227,7 @@ public class Flywheel {
     /** Applies the mode and power for this loop and reads the speed. Call every loop. */
     public void update() {
         event = null;
+        lastAmps = Double.NaN;   // only read this loop if the stall guard needs it
         if (voltageTimer.seconds() > 0.25) {
             voltage = batteryVoltage(voltage);
             voltageTimer.reset();
@@ -230,7 +237,7 @@ public class Flywheel {
             setMode(DcMotor.RunMode.RUN_WITHOUT_ENCODER);
             boosting = false;
             power = manualPower;
-            motor.setPower(power);
+            sendPower(power);
             rpm = motor.getVelocity() / ticksPerRev() * 60.0;
             return;
         }
@@ -246,7 +253,7 @@ public class Flywheel {
                 event = "flywheel kick done: trying again";
             }
             power = kicking ? KICK_POWER : 0.0;
-            motor.setPower(power);
+            sendPower(power);
             rpm = motor.getVelocity() / ticksPerRev() * 60.0;
             if (kicking || stalled) {
                 return;
@@ -264,7 +271,7 @@ public class Flywheel {
         if (closedLoop && boosting) {
             setMode(DcMotor.RunMode.RUN_WITHOUT_ENCODER);
             power = BOOST_POWER;
-            motor.setPower(power);
+            sendPower(power);
         } else if (closedLoop) {
             double f = effectiveF();
             // Re-send only on a real change (the voltage compensation and the trim move in small steps)
@@ -275,15 +282,19 @@ public class Flywheel {
             }
             setMode(DcMotor.RunMode.RUN_USING_ENCODER);   // switching in starts the velocity control fresh
             if (on) {
-                motor.setVelocity(targetRpm / 60.0 * ticksPerRev());
+                sendVelocity(targetRpm / 60.0 * ticksPerRev());
             } else {
-                motor.setPower(0);
+                sendPower(0);
             }
-            power = motor.getPower();
+            // The power the hub's velocity control applies: read back (a round trip) only while slow, where
+            // the stall guard needs it, and every 10th loop for the logs
+            if (Math.abs(rpm) < STALL_RPM || ++powerReads % 10 == 0) {
+                power = motor.getPower();
+            }
         } else {
             setMode(DcMotor.RunMode.RUN_WITHOUT_ENCODER);
             power = on ? Math.max(0.0, Math.min(1.0, targetRpm / MAX_RPM * NOMINAL_VOLTAGE / voltage)) : 0.0;
-            motor.setPower(power);
+            sendPower(power);
         }
 
         rpm = motor.getVelocity() / ticksPerRev() * 60.0;
@@ -305,7 +316,7 @@ public class Flywheel {
                     event = String.format(java.util.Locale.US,
                             "flywheel STALLED (%.0f RPM at %.1f A) after %d kicks: off", rpm, stallAmps, kicks);
                 }
-                motor.setPower(0);
+                sendPower(0);
                 stallAmps = 0.0;
                 return;
             }
@@ -321,12 +332,31 @@ public class Flywheel {
 
     public void stop() {
         on = false;
-        motor.setPower(0);
+        sendPower(0);
     }
 
     private void setMode(DcMotor.RunMode mode) {
-        if (motor.getMode() != mode) {
+        if (modeSet != mode) {
             motor.setMode(mode);
+            modeSet = mode;
+            powerSent = Double.NaN;
+            velocitySent = Double.NaN;
+        }
+    }
+
+    private void sendPower(double p) {
+        if (p != powerSent) {
+            motor.setPower(p);
+            powerSent = p;
+            velocitySent = Double.NaN;
+        }
+    }
+
+    private void sendVelocity(double ticksPerSecond) {
+        if (ticksPerSecond != velocitySent) {
+            motor.setVelocity(ticksPerSecond);
+            velocitySent = ticksPerSecond;
+            powerSent = Double.NaN;
         }
     }
 
@@ -451,7 +481,13 @@ public class Flywheel {
     }
 
     public double amps() {
-        return motor.getCurrent(CurrentUnit.AMPS);
+        lastAmps = motor.getCurrent(CurrentUnit.AMPS);
+        return lastAmps;
+    }
+
+    /** The current read this loop, if any (no hub read; update() reads it only while slow): for the logs. */
+    public double lastAmps() {
+        return lastAmps;
     }
 
     /** "boost", "encoder" or "open-loop". */

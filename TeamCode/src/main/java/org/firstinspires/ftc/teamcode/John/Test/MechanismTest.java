@@ -15,6 +15,7 @@ import org.firstinspires.ftc.robotcore.external.navigation.CurrentUnit;
 import org.firstinspires.ftc.teamcode.John.Hardware.Flywheel;
 import org.firstinspires.ftc.teamcode.John.Hardware.Indexer;
 import org.firstinspires.ftc.teamcode.John.Util.CsvLog;
+import org.firstinspires.ftc.teamcode.John.Util.HubReads;
 
 /**
  * Test of John's mechanisms (the robot does not drive): both intakes, the shooter flywheel and the
@@ -64,6 +65,8 @@ public class MechanismTest extends LinearOpMode {
      * recovery (back off, retry: about 0.75 s per try, see Indexer); a STUCK indexer ends the volley.
      */
     public static double STEP_TIMEOUT_MS = 4000;
+    /** Read the four motor currents every this many loops (1 = every loop; each read is a hub round trip). */
+    public static int AMPS_EVERY_LOOPS = 4;
 
     private enum IntakeState { OFF, IN, REVERSE }
 
@@ -87,6 +90,7 @@ public class MechanismTest extends LinearOpMode {
         }
         Flywheel flywheel = new Flywheel(hardwareMap);
         Indexer indexer = new Indexer(hardwareMap);
+        HubReads hubs = new HubReads(hardwareMap);   // bulk reads: clear() at the top of each loop
 
         CsvLog log = new CsvLog("john_mechanism_test", LOG_HEADER);
         telemetry.addLine("John Mechanism Test: the robot does not drive. Keep hands clear of the flywheel.");
@@ -103,7 +107,10 @@ public class MechanismTest extends LinearOpMode {
         int shotsDone = 0;
         ElapsedTime shootTimer = new ElapsedTime();
 
+        int loops = 0;
+        double ampsA = 0, ampsB = 0, ampsFly = 0, ampsIdx = 0;
         while (opModeIsActive()) {
+            hubs.clear();
             String event = null;
             // Read every button each loop (each read uses up the press)
             boolean in = gamepad1.dpadRightWasPressed(), reverse = gamepad1.dpadLeftWasPressed();
@@ -215,10 +222,14 @@ public class MechanismTest extends LinearOpMode {
                 event = event == null ? indexer.event() : event + "; " + indexer.event();
             }
 
-            double ampsA = intakeA.getCurrent(CurrentUnit.AMPS);
-            double ampsB = intakeB.getCurrent(CurrentUnit.AMPS);
-            double ampsFly = flywheel.amps();
-            double ampsIdx = indexer.amps();
+            // Motor currents are not in the bulk read: each is its own hub round trip, so read them
+            // every AMPS_EVERY_LOOPS loops (the log repeats the last values in between)
+            if (loops++ % Math.max(1, AMPS_EVERY_LOOPS) == 0) {
+                ampsA = intakeA.getCurrent(CurrentUnit.AMPS);
+                ampsB = intakeB.getCurrent(CurrentUnit.AMPS);
+                ampsFly = flywheel.amps();
+                ampsIdx = indexer.amps();
+            }
             int flywheelTicks = flywheel.ticks();
 
             telemetry.addData("Intakes (dpad right in / left reverse; LT = A only, RT = B only)", "%s, A %.1f A, B %.1f A",
