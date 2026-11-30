@@ -121,6 +121,20 @@ public class Flywheel {
      * No real warm-up drift (flat ~2350 RPM for 3 min at fixed power).
      */
     public static double F = 17.9;
+    /**
+     * Per-target F (John v3 plan, step 5): instead of the one F above, F for each target from the v3
+     * model, volts = FF_A x RPM/1000 + FF_B (the warm passes of Warm-up Test r3012-r3015, 8.7-13.2 V on a
+     * supply), times FF_SCALE, at NOMINAL_VOLTAGE (then scaled by the battery and the trim as before).
+     * A single F is right at one speed only: the friction offset (FF_B) makes the power per RPM fall as
+     * the speed rises; with F 17.9 the trim had to go to 0.98 at 2300 and 0.96 at 2800 (r3003).
+     * FF_SCALE: with the hub's speed control the wheel needed ~2.5% less than the open-loop model at
+     * both speeds (r3003 trim), so the trim starts near 1. This gives F 17.52 at 2300, 17.06 at 2800.
+     * false = the constant F (Flywheel Calibration's learned F uses that).
+     */
+    public static boolean FF_MODEL = true;
+    public static double FF_A = 2.621;
+    public static double FF_B = 1.034;
+    public static double FF_SCALE = 0.975;
     /** Holding trim on F (see the class comment). */
     public static boolean TRIM = true;
     /**
@@ -374,9 +388,20 @@ public class Flywheel {
         return previous;
     }
 
+    /** F at NOMINAL_VOLTAGE for the current target: from the model (FF_MODEL), else the constant F. */
+    public double baseF() {
+        if (!FF_MODEL || targetRpm <= 0) {
+            return F;
+        }
+        double volts = FF_A * targetRpm / 1000.0 + FF_B;
+        double ticksPerSecond = targetRpm / 60.0 * ticksPerRev();
+        return 32767.0 * FF_SCALE * volts / NOMINAL_VOLTAGE / ticksPerSecond;
+    }
+
     /** F for the current battery voltage (F itself is for NOMINAL_VOLTAGE), times the holding trim. */
     public double effectiveF() {
-        double f = VOLTAGE_COMPENSATION && voltage > 1.0 ? F * NOMINAL_VOLTAGE / voltage : F;
+        double base = baseF();
+        double f = VOLTAGE_COMPENSATION && voltage > 1.0 ? base * NOMINAL_VOLTAGE / voltage : base;
         return f * (TRIM ? trim : 1.0);
     }
 

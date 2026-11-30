@@ -153,6 +153,7 @@ public class FlywheelCalibration extends LinearOpMode {
         double savedExit = Flywheel.BOOST_EXIT_RPM;
         double savedEnter = Flywheel.BOOST_ENTER_RPM;
         double savedF = Flywheel.F;
+        boolean savedModel = Flywheel.FF_MODEL;
         double savedI = Flywheel.I;
         ElapsedTime phaseTimer = new ElapsedTime();
         ElapsedTime coldTimer = new ElapsedTime();
@@ -180,6 +181,7 @@ public class FlywheelCalibration extends LinearOpMode {
                 Flywheel.BOOST_EXIT_RPM = savedExit;
                 Flywheel.BOOST_ENTER_RPM = savedEnter;
                 Flywheel.F = savedF;
+                Flywheel.FF_MODEL = savedModel;
                 Flywheel.I = savedI;
                 event = "aborted";
             } else if ((full || sweepOnly) && !running) {
@@ -189,6 +191,7 @@ public class FlywheelCalibration extends LinearOpMode {
                     savedExit = Flywheel.BOOST_EXIT_RPM;
                     savedEnter = Flywheel.BOOST_ENTER_RPM;
                     savedF = Flywheel.F;
+                    savedModel = Flywheel.FF_MODEL;
                     savedI = Flywheel.I;
                     trials.clear();
                     result = "";
@@ -209,7 +212,7 @@ public class FlywheelCalibration extends LinearOpMode {
                         phase = Phase.COOL;
                         flywheel.setBrakeWhenOff(true);
                         flywheel.setOn(false);
-                        event = "sweep (current F " + Flywheel.F + ", control every "
+                        event = String.format(Locale.US, "sweep (F %.2f%s, control every ", flywheel.baseF(), Flywheel.FF_MODEL ? " from the model" : "")
                                 + (SIM_LOOP_MS > 0 ? SIM_LOOP_MS + " ms" : "loop") + ")";
                     }
                     phaseTimer.reset();
@@ -254,6 +257,7 @@ public class FlywheelCalibration extends LinearOpMode {
                             fitF(learned);
                             if (USE_LEARNED_F && !Double.isNaN(learnedF)) {
                                 Flywheel.F = learnedF;
+                                Flywheel.FF_MODEL = false;   // the sweep runs with the learned constant F
                             }
                             phase = Phase.COOL;
                             flywheel.setBrakeWhenOff(true);
