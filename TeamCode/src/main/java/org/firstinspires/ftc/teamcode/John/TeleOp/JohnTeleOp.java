@@ -316,7 +316,7 @@ public class JohnTeleOp extends LinearOpMode {
 
     private static final String LOG_HEADER = "t_s,shot,x,y,h_deg,aim_deg,target_x,target_y,target_src,"
             + "distance,rpm_target,rpm,flywheel_mode,indexer_step,tags,up_cell,watchdog,"
-            + "stick_fwd,stick_left,stick_turn,heading_hold_deg,battery_v,cam_x,cam_y,cam_err_in,intake,intake_a_tps,intake_b_tps,event";
+            + "stick_fwd,stick_left,stick_turn,heading_hold_deg,battery_v,cam_x,cam_y,cam_err_in,intake,intake_a_tps,intake_b_tps,buttons,event";
 
     private Follower follower;
     private ForesightConfig foresight;
@@ -582,7 +582,7 @@ public class JohnTeleOp extends LinearOpMode {
                 && initVision.size() < MIN_START_SAMPLES && startFix.count() < MIN_START_SAMPLES;
         log.row(0.0, shot, start.x(), start.y(), Math.toDegrees(start.heading()), null, null, null, null, null, null,
                 null, null, null, null, tracker.upCellName(), watchdog.state(), null, null, null, null,
-                shooter.flywheel().voltage(), null, null, null, intake.status(),
+                shooter.flywheel().voltage(), null, null, null, intake.status(), null, null, null,
                 String.format(Locale.US, "start %s at %s (%s)%s", red ? "red" : "blue", Drawing.format(start),
                         startFrom == Start.AUTO ? "from the autonomous"
                                 : wallFound != null ? walls.describe(MIN_START_SAMPLES)
@@ -1159,7 +1159,7 @@ public class JohnTeleOp extends LinearOpMode {
                     shooter.flywheel().mode(), shooter.indexer().stepCount(), frame == null ? null : frame.ids(),
                     tracker.upCellName(), state, stickFwd, stickLeft, stickTurn,
                     Double.isNaN(headingHold) ? null : Math.toDegrees(headingHold), shooter.flywheel().voltage(),
-                    cam[0], cam[1], cam[2], intake.status(), intake.velocityA(), intake.velocityB(), event);
+                    cam[0], cam[1], cam[2], intake.status(), intake.velocityA(), intake.velocityB(), buttonsHeld(), event);
         }
         shooter.stop();
         intake.off();
@@ -1176,6 +1176,31 @@ public class JohnTeleOp extends LinearOpMode {
      * The pose against the audience wall (X > 0) or the far wall, whichever half John is in: camera
      * wall flush on it, shooter facing the field (audience: heading +90; far: -90); Y kept.
      */
+    /**
+     * The gamepad1 controls held this loop, for the log ("buttons" column): which controls the drivers
+     * use, how often, and presses that did nothing. Triggers count as held over 0.5. Empty = none.
+     */
+    private String buttonsHeld() {
+        StringBuilder b = new StringBuilder();
+        if (gamepad1.a) b.append("A ");
+        if (gamepad1.b) b.append("B ");
+        if (gamepad1.x) b.append("X ");
+        if (gamepad1.y) b.append("Y ");
+        if (gamepad1.left_bumper) b.append("LB ");
+        if (gamepad1.right_bumper) b.append("RB ");
+        if (gamepad1.left_trigger > 0.5) b.append("LT ");
+        if (gamepad1.right_trigger > 0.5) b.append("RT ");
+        if (gamepad1.dpad_up) b.append("DU ");
+        if (gamepad1.dpad_down) b.append("DD ");
+        if (gamepad1.dpad_left) b.append("DL ");
+        if (gamepad1.dpad_right) b.append("DR ");
+        if (gamepad1.left_stick_button) b.append("LSB ");
+        if (gamepad1.right_stick_button) b.append("RSB ");
+        if (gamepad1.back) b.append("BACK ");
+        if (gamepad1.start) b.append("START ");
+        return b.toString().trim();
+    }
+
     private static Pose backWallPose(Pose pose) {
         boolean audience = pose.x() >= 0;
         double x = (FieldGeometry.WALL - RobotGeometry.WIDTH_IN / 2.0) * (audience ? 1.0 : -1.0);
