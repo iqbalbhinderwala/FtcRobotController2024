@@ -21,6 +21,7 @@ import org.firstinspires.ftc.teamcode.John.Auto.AutoSettings;
 import org.firstinspires.ftc.teamcode.John.Dashboard.Drawing;
 import org.firstinspires.ftc.teamcode.John.Hardware.Flywheel;
 import org.firstinspires.ftc.teamcode.John.Hardware.Intake;
+import org.firstinspires.ftc.teamcode.John.Hardware.Indexer;
 import org.firstinspires.ftc.teamcode.John.Hardware.Shooter;
 import org.firstinspires.ftc.teamcode.John.Pedro.Constants;
 import org.firstinspires.ftc.teamcode.John.Pedro.OdometryWatchdog;
@@ -444,7 +445,9 @@ public class ShotCalibration extends LinearOpMode {
                     if (!shooter.firing()) {
                         shooter.setPaused(false);
                         follower.manual(DrivePowers.zero());
-                        stepsDone = Math.abs(shooter.indexer().stepCount() - stepsAtStart);
+                        // GATE: 1 = the prong opened (the train went), 0 = it never opened
+                        stepsDone = Indexer.MODE == Indexer.Mode.GATE ? (shooter.stepsLeft() == 0 ? 1 : 0)
+                                : Math.abs(shooter.indexer().stepCount() - stepsAtStart);
                         made = BALLS;
                         miss = 0;
                         state = State.RESULT;

@@ -21,7 +21,11 @@ import java.util.Locale;
  *    +/-100 the balls of one volley left up to 129 RPM apart.
  *  - setSpin(true) keeps the flywheel at that speed (e.g. while driving or aiming); a volley spins
  *    it anyway.
- *  - startVolley(): one ball per indexer step, INDEXER_STEPS_PER_VOLLEY steps (4 balls + 1 spare):
+ *  - Indexer.MODE GATE (John v3, single prong): startVolley() spins the flywheel up and opens the
+ *    prong once it is in the firing window; the whole train goes. The prong stays open (firing()) until
+ *    the OpMode calls close() or cancel(): TeleOp / the calibrations when A is let go, Auto after its
+ *    GATE_OPEN_S. setPaused(true) while open closes it, and it opens again once not paused and ready.
+ *  - Indexer.MODE STEPS (v2): one ball per indexer step, INDEXER_STEPS_PER_VOLLEY steps (4 balls + 1 spare):
  *    waits for the flywheel to be at speed (open-loop: OPEN_LOOP_SPIN_UP_MS after switching on),
  *    then after each step SHOT_INTERVAL_MS and the flywheel back at speed (as in the Mechanism Test).
  *    The indexer handles jams itself (back off, retry); a STUCK indexer ends the volley (stuck()).
@@ -114,7 +118,7 @@ public class Shooter {
     public static double STEP_SLOW_MS = 800;
     public static double STEP_CLOSE_DEG = 20;
 
-    private enum Feed { IDLE, SPIN_UP, STEP, INTERVAL }
+    private enum Feed { IDLE, SPIN_UP, STEP, INTERVAL, OPEN }
 
     private final Flywheel flywheel;
     private final Indexer indexer;
@@ -140,6 +144,9 @@ public class Shooter {
     private double baseRpm = Double.NaN;
     private String status = "idle";
     private String event;
+    /** GATE: the prong has opened in this volley (balls went). */
+    private boolean opened;
+    private final ElapsedTime openTimer = new ElapsedTime();
 
     public Shooter(HardwareMap hardwareMap) {
         flywheel = new Flywheel(hardwareMap);
@@ -191,7 +198,8 @@ public class Shooter {
 
     public void startVolley(int indexerSteps) {
         feed = Feed.SPIN_UP;
-        steps = Math.max(1, indexerSteps);
+        opened = false;
+        steps = gate() ? 1 : Math.max(1, indexerSteps);
         stepsDone = 0;
         stuck = false;
         status = "waiting for the flywheel";
@@ -204,9 +212,30 @@ public class Shooter {
 
     public void cancel() {
         if (feed != Feed.IDLE) {
-            status = "volley cancelled";
+            status = opened ? "volley done" : "volley cancelled";
+            if (gate() && opened) {
+                volleys++;
+            }
+        }
+        if (gate() && (feed != Feed.IDLE || indexer.isOpen())) {
+            indexer.close();
+            add("gate closed");
         }
         feed = Feed.IDLE;
+    }
+
+    /** GATE: close the prong and end the volley (the OpMode decides when: the balls are through). */
+    public void close() {
+        cancel();
+    }
+
+    /** GATE: seconds since the prong opened in this volley (NaN if it has not). */
+    public double openSeconds() {
+        return feed == Feed.OPEN ? openTimer.seconds() : Double.NaN;
+    }
+
+    private static boolean gate() {
+        return Indexer.MODE == Indexer.Mode.GATE;
     }
 
     /** A volley is running. */
@@ -214,9 +243,9 @@ public class Shooter {
         return feed != Feed.IDLE;
     }
 
-    /** Indexer steps of the current / last volley not done (e.g. after cancel()). */
+    /** Indexer steps of the current / last volley not done (e.g. after cancel()); GATE: 0 once it opened. */
     public int stepsLeft() {
-        return Math.max(0, steps - stepsDone);
+        return gate() ? (opened ? 0 : 1) : Math.max(0, steps - stepsDone);
     }
 
     /** The last volley ended because the indexer was stuck (clear the ball). */
@@ -278,7 +307,25 @@ public class Shooter {
         switch (feed) {
             case SPIN_UP:
                 if (ready) {
-                    step();
+                    if (gate()) {
+                        openGate();
+                    } else {
+                        step();
+                    }
+                }
+                break;
+            case OPEN:
+                if (indexer.stuck()) {
+                    feed = Feed.IDLE;
+                    stuck = true;
+                    volleys++;
+                    status = "STOPPED: indexer stuck, clear the ball";
+                    add("volley stopped: indexer stuck");
+                } else if (paused) {
+                    indexer.close();   // bumped off aim: stop the train, open again when back on
+                    feed = Feed.SPIN_UP;
+                    status = "paused: gate closed";
+                    add("gate closed (paused)");
                 }
                 break;
             case STEP:
@@ -322,6 +369,16 @@ public class Shooter {
             default:
                 break;
         }
+    }
+
+    private void openGate() {
+        aboveMs = 0.0;
+        indexer.open();
+        feed = Feed.OPEN;
+        opened = true;
+        openTimer.reset();
+        status = "gate open: firing";
+        add(String.format(Locale.US, "gate open at %.0f RPM", flywheel.rpm()));
     }
 
     private void step() {

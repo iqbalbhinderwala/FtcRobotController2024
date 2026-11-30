@@ -8,6 +8,7 @@ import com.qualcomm.robotcore.eventloop.opmode.TeleOp;
 import com.qualcomm.robotcore.util.ElapsedTime;
 
 import org.firstinspires.ftc.teamcode.John.Hardware.Defender;
+import org.firstinspires.ftc.teamcode.John.Hardware.Indexer;
 import org.firstinspires.ftc.teamcode.John.Hardware.Shooter;
 import org.firstinspires.ftc.teamcode.John.Hardware.StatusLights;
 import org.firstinspires.ftc.teamcode.John.Util.CsvLog;
@@ -178,7 +179,9 @@ public class DefenderCalibration extends LinearOpMode {
                 }
                 if (volleyOn && !shooter.firing()) {
                     volleyOn = false;
-                    int done = Math.abs(shooter.indexer().stepCount() - stepsAtStart);
+                    // GATE: 1 = the prong opened (the train went), 0 = it never opened
+                    int done = Indexer.MODE == Indexer.Mode.GATE ? (shooter.stepsLeft() == 0 ? 1 : 0)
+                            : Math.abs(shooter.indexer().stepCount() - stepsAtStart);
                     log.row(volley, clock.seconds(), driven ? target : null, SHOT_RPM, join(rpmAtBalls), done, event);
                     log.flush();
                     history.add(0, String.format(Locale.US, "#%d brace %s: %d steps", volley,

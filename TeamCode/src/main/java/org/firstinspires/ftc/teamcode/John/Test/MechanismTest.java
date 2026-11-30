@@ -15,6 +15,8 @@ import org.firstinspires.ftc.robotcore.external.navigation.CurrentUnit;
 import org.firstinspires.ftc.teamcode.John.Hardware.Flywheel;
 import org.firstinspires.ftc.teamcode.John.Hardware.Indexer;
 import org.firstinspires.ftc.teamcode.John.Util.CsvLog;
+
+import java.util.Locale;
 import org.firstinspires.ftc.teamcode.John.Util.HubReads;
 
 /**
@@ -28,9 +30,14 @@ import org.firstinspires.ftc.teamcode.John.Util.HubReads;
  *   left / right trigger   (hold) intake A / intake B on its own, "in", as hard as pressed
  *   Y                   flywheel on/off (holds the target RPM; boost start, see Flywheel)
  *   dpad up / down      flywheel target + / - FLYWHEEL_STEP_RPM
- *   right / left bumper indexer + / - 90 deg
- *   X                   shoot SHOOT_COUNT balls (flywheel must be on); X again cancels
- *   A                   stop everything
+ *   right / left bumper indexer: GATE open / close; STEPS + / - 90 deg
+ *   X                   GATE: open once the flywheel is at speed, X again closes; STEPS: shoot
+ *                       SHOOT_COUNT balls, X again cancels (the flywheel must be on)
+ *   right stick up/down GATE: jog the prong angle (GATE_JOG_DEG_PER_S at full stick)
+ *   B                   GATE: make the current target angle the open angle (Indexer.OPEN_DEG; put
+ *                       the number in Indexer.java to keep it)
+ *   back                GATE: the prong is closed (vertical down) right now: zero the encoder here
+ *   A                   stop everything (GATE: also closes)
  *
  * Both intakes always run together at INTAKE_POWER (full by default); INTAKE_A_REVERSED /
  * INTAKE_B_REVERSED flip which way "in" is for each (they sit at opposite ends).
@@ -65,12 +72,14 @@ public class MechanismTest extends LinearOpMode {
      * recovery (back off, retry: about 0.75 s per try, see Indexer); a STUCK indexer ends the volley.
      */
     public static double STEP_TIMEOUT_MS = 4000;
+    /** GATE: right stick jogs the prong angle at up to this many degrees per second. */
+    public static double GATE_JOG_DEG_PER_S = 60;
     /** Read the four motor currents every this many loops (1 = every loop; each read is a hub round trip). */
     public static int AMPS_EVERY_LOOPS = 4;
 
     private enum IntakeState { OFF, IN, REVERSE }
 
-    private enum ShootPhase { IDLE, SPIN_UP, STEP, INTERVAL }
+    private enum ShootPhase { IDLE, SPIN_UP, STEP, INTERVAL, OPEN }
 
     private static final String LOG_HEADER = "t_s,intakes,intake_a_amps,intake_b_amps,"
             + "flywheel_on,flywheel_mode,flywheel_target_rpm,flywheel_rpm,flywheel_ticks,flywheel_power,flywheel_amps,voltage,flywheel_trim,"
@@ -106,6 +115,7 @@ public class MechanismTest extends LinearOpMode {
         ShootPhase shootPhase = ShootPhase.IDLE;
         int shotsDone = 0;
         ElapsedTime shootTimer = new ElapsedTime();
+        ElapsedTime jogTimer = new ElapsedTime();
 
         int loops = 0;
         double ampsA = 0, ampsB = 0, ampsFly = 0, ampsIdx = 0;
@@ -119,6 +129,10 @@ public class MechanismTest extends LinearOpMode {
             boolean idxPlus = gamepad1.rightBumperWasPressed(), idxMinus = gamepad1.leftBumperWasPressed();
             boolean stopAll = gamepad1.aWasPressed();
             boolean shoot = gamepad1.xWasPressed();
+            boolean setOpen = gamepad1.bWasPressed(), rezero = gamepad1.backWasPressed();
+            boolean gate = Indexer.MODE == Indexer.Mode.GATE;
+            double jogDt = Math.min(0.1, jogTimer.seconds());
+            jogTimer.reset();
 
             if (in) intakes = intakes == IntakeState.IN ? IntakeState.OFF : IntakeState.IN;
             if (reverse) intakes = intakes == IntakeState.REVERSE ? IntakeState.OFF : IntakeState.REVERSE;
@@ -130,16 +144,31 @@ public class MechanismTest extends LinearOpMode {
             if (slower) flywheel.setTargetRpm(flywheel.targetRpm() - FLYWHEEL_STEP_RPM);
             if (idxPlus && shootPhase == ShootPhase.IDLE) {
                 indexer.step(1);
-                event = "indexer +" + Indexer.STEP_DEG;
+                event = gate ? String.format(Locale.US, "gate open (%.0f deg)", Indexer.OPEN_DEG) : "indexer +" + Indexer.STEP_DEG;
             }
             if (idxMinus && shootPhase == ShootPhase.IDLE) {
                 indexer.step(-1);
-                event = "indexer -" + Indexer.STEP_DEG;
+                event = gate ? "gate closed" : "indexer -" + Indexer.STEP_DEG;
+            }
+            if (gate && shootPhase == ShootPhase.IDLE && Math.abs(gamepad1.right_stick_y) > 0.1) {
+                indexer.setGateAngle(indexer.gateDegrees() - gamepad1.right_stick_y * GATE_JOG_DEG_PER_S * jogDt);
+            }
+            if (gate && setOpen) {
+                Indexer.OPEN_DEG = Math.round(indexer.gateDegrees());
+                event = String.format(Locale.US, "Indexer.OPEN_DEG = %.0f (until the app restarts; put it in Indexer.java)",
+                        Indexer.OPEN_DEG);
+            }
+            if (gate && rezero) {
+                indexer.rezero();
+                event = "indexer zeroed here (closed)";
             }
             if (shoot) {
                 if (shootPhase != ShootPhase.IDLE) {
+                    if (gate) {
+                        indexer.close();
+                    }
                     shootPhase = ShootPhase.IDLE;
-                    event = "shoot cancelled";
+                    event = gate ? "gate closed" : "shoot cancelled";
                 } else if (flywheel.isOn()) {
                     shootPhase = ShootPhase.SPIN_UP;
                     shotsDone = 0;
@@ -151,6 +180,9 @@ public class MechanismTest extends LinearOpMode {
             if (stopAll) {
                 intakes = IntakeState.OFF;
                 flywheel.setOn(false);
+                if (gate) {
+                    indexer.close();
+                }
                 shootPhase = ShootPhase.IDLE;
                 event = "stop all";
             }
@@ -179,7 +211,11 @@ public class MechanismTest extends LinearOpMode {
                     : flywheel.onSeconds() * 1000.0 >= SPIN_UP_MS;
             switch (shootPhase) {
                 case SPIN_UP:
-                    if (flywheelReady) {
+                    if (flywheelReady && gate) {
+                        indexer.open();
+                        shootPhase = ShootPhase.OPEN;
+                        event = String.format(Locale.US, "gate open at %.0f RPM", flywheel.rpm());
+                    } else if (flywheelReady) {
                         indexer.step(1);
                         shootPhase = ShootPhase.STEP;
                         shootTimer.reset();
@@ -203,6 +239,12 @@ public class MechanismTest extends LinearOpMode {
                             shootPhase = ShootPhase.INTERVAL;
                             shootTimer.reset();
                         }
+                    }
+                    break;
+                case OPEN:
+                    if (indexer.stuck()) {
+                        shootPhase = ShootPhase.IDLE;
+                        event = "gate stuck: clear the ball, then X / bumpers";
                     }
                     break;
                 case INTERVAL:
@@ -251,6 +293,10 @@ public class MechanismTest extends LinearOpMode {
                         + "FULL POWER. Y or A to stop.");
             } else if (!Flywheel.USE_ENCODER && Math.abs(flywheel.rpm()) > 1.0) {
                 telemetry.addData("Flywheel encoder", "%.0f RPM: it works, USE_ENCODER can be on", flywheel.rpm());
+            }
+            if (gate) {
+                telemetry.addData("Gate (RB open / LB close / X at speed; right stick jog, B = open angle, back = zero)",
+                        "%s, open angle %.0f deg", indexer.isOpen() ? "OPEN" : "closed", Indexer.OPEN_DEG);
             }
             telemetry.addData("Indexer (RB + / LB -)", "step %d, target %.0f deg, at %.1f deg%s, %.1f A, %s, %d jams",
                     indexer.stepCount(), indexer.targetDegrees(), indexer.degrees(), indexer.busy() ? " (moving)" : "",

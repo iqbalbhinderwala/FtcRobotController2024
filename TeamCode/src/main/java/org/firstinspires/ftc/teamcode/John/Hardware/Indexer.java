@@ -13,8 +13,16 @@ import java.util.Locale;
 
 /**
  * John's gate / indexer ("indexer" in John.xml, Expansion Hub port 3): a REV Core Hex motor, 288
- * counts per output revolution. Each step turns it STEP_DEG (90) to the next absolute position, so
- * steps never add up errors; one step releases one ball. Call update() every loop.
+ * counts per output revolution. Call update() every loop. Two modes (MODE):
+ *  - GATE (John v3, 2026-11-29): a single prong holds the whole train of balls. It starts CLOSED
+ *    (vertical down, 0 deg: put it there before INIT, the encoder counts from where it is). open()
+ *    turns it to OPEN_DEG and the train rolls through; close() turns it back to CLOSED_DEG. The
+ *    OpMode decides when to close. step(+n) = open(), step(-n) = close(), so callers written for
+ *    steps (Mechanism Test bumpers, Hardware Check, TeleOp's back-step) still work.
+ *  - STEPS (John v1/v2, 4 prongs): each step turns it STEP_DEG (90) to the next absolute position, so
+ *    steps never add up errors; one step releases one ball.
+ * The jam handling below was built for STEPS; in GATE it works both ways: a jam while closing (a
+ * ball still under the prong) backs off to open, waits, and closes again.
  *
  * Jams: a ball that arrives late gets caught by the indexer instead of rolling into place. In r0039
  * (2026-10-23) that stopped it dead at 3-4.7 A (about 0.2 A when turning freely) for 6-11 s while the
@@ -44,6 +52,18 @@ import java.util.Locale;
  */
 @Config("JohnIndexer")
 public class Indexer {
+
+    public enum Mode { GATE, STEPS }
+
+    /** GATE: the v3 single prong (open / closed); STEPS: the v2 4-prong indexer (90 deg per ball). */
+    public static Mode MODE = Mode.GATE;
+    /**
+     * GATE: the prong's open angle from closed (vertical down). 75 to start (2026-11-29): enough for
+     * the balls to pass, less turning than the old 90 deg step. Find it with the Mechanism Test (right
+     * stick jogs the angle, B makes the current angle OPEN_DEG).
+     */
+    public static double OPEN_DEG = 75;
+    public static double CLOSED_DEG = 0;
 
     /** Encoder counts per output revolution (REV Core Hex). */
     public static double TICKS_PER_REV = 288;
@@ -85,6 +105,11 @@ public class Indexer {
     private final DcMotorEx motor;
     private final ElapsedTime timer = new ElapsedTime();
     private int step;
+    /** GATE: the angle it is driving to (CLOSED_DEG, OPEN_DEG, or a jogged angle). */
+    private double gateDeg = CLOSED_DEG;
+    private boolean open;
+    /** +1 when the current move goes up in angle, -1 when down (jams are checked in that direction). */
+    private int dir = 1;
     private State state = State.RUNNING;
     private double degrees;
     // Progress check
@@ -106,13 +131,39 @@ public class Indexer {
     private boolean runToPosition = true;
     private double lastAmps = Double.NaN;
 
+    /**
+     * The encoder was zeroed (closed) in this app session. The hub keeps counting between OpModes, so
+     * TeleOp after Auto goes on from Auto's zero instead of taking wherever Auto left the prong as
+     * closed. A restart of the Robot Controller app zeroes it again (put the prong vertical down
+     * before INIT). rezero() (Mechanism Test: Back) takes the current position as closed.
+     */
+    private static boolean zeroed;
+
     public Indexer(HardwareMap hardwareMap) {
         motor = hardwareMap.get(DcMotorEx.class, "indexer");
         motor.setDirection(REVERSED ? DcMotorSimple.Direction.REVERSE : DcMotorSimple.Direction.FORWARD);
-        motor.setMode(DcMotor.RunMode.STOP_AND_RESET_ENCODER);   // positions count from here
+        if (!zeroed || MODE == Mode.STEPS) {
+            motor.setMode(DcMotor.RunMode.STOP_AND_RESET_ENCODER);   // positions count from here
+            zeroed = true;
+        }
         motor.setTargetPosition(0);
         motor.setMode(DcMotor.RunMode.RUN_TO_POSITION);
         motor.setZeroPowerBehavior(DcMotor.ZeroPowerBehavior.BRAKE);
+        targetSent = 0;
+    }
+
+    /** GATE: the prong is closed (vertical down) right now: count from here, and stay closed. */
+    public void rezero() {
+        motor.setMode(DcMotor.RunMode.STOP_AND_RESET_ENCODER);
+        motor.setTargetPosition(0);
+        motor.setMode(DcMotor.RunMode.RUN_TO_POSITION);
+        targetSent = 0;
+        powerSent = Double.NaN;
+        zeroed = true;
+        open = false;
+        gateDeg = CLOSED_DEG;
+        state = State.RUNNING;
+        retries = 0;
     }
 
     /**
@@ -120,6 +171,14 @@ public class Indexer {
      * where the indexer really is (or as far behind). After STUCK it starts again from there.
      */
     public void step(int steps) {
+        if (MODE == Mode.GATE) {
+            if (steps > 0) {
+                open();
+            } else if (steps < 0) {
+                close();
+            }
+            return;
+        }
         double at = degrees / STEP_DEG;
         if (state == State.STUCK) {
             state = State.RUNNING;
@@ -129,6 +188,39 @@ public class Indexer {
         int max = (int) Math.round(at) + Math.max(1, MAX_AHEAD_STEPS);
         int min = (int) Math.round(at) - Math.max(1, MAX_AHEAD_STEPS);
         step = Math.max(min, Math.min(max, step + steps));
+    }
+
+    /** GATE: turn the prong to OPEN_DEG (the train goes). Also clears STUCK. */
+    public void open() {
+        open = true;
+        setGateAngle(OPEN_DEG);
+    }
+
+    /** GATE: turn the prong back to CLOSED_DEG (blocks the next balls). Also clears STUCK. */
+    public void close() {
+        open = false;
+        setGateAngle(CLOSED_DEG);
+    }
+
+    /** GATE: drive the prong to any angle (tests: finding OPEN_DEG). Also clears STUCK. */
+    public void setGateAngle(double deg) {
+        if (state == State.STUCK || deg != gateDeg) {
+            retries = 0;
+        }
+        if (state == State.STUCK) {
+            state = State.RUNNING;
+        }
+        gateDeg = deg;
+    }
+
+    /** GATE: open() was the last command (it may still be turning). */
+    public boolean isOpen() {
+        return open;
+    }
+
+    /** GATE: the angle it is driving to. */
+    public double gateDegrees() {
+        return gateDeg;
     }
 
     /** Reads the position, handles jams and drives toward the target. Call every loop. */
@@ -142,8 +234,9 @@ public class Indexer {
             checkedTarget = target;
             targetSetMs = now;
             checkMs = -1;
+            dir = targetDegrees() >= degrees ? 1 : -1;
         }
-        double error = targetDegrees() - degrees;
+        double error = (targetDegrees() - degrees) * dir;   // how far still to go, in the move's direction
 
         switch (state) {
             case RUNNING:
@@ -168,7 +261,7 @@ public class Indexer {
                 }
                 // Backup: no progress
                 if (JAM_DETECTION && error > JAM_MIN_ERROR_DEG && now - targetSetMs >= JAM_GRACE_MS) {
-                    if (checkMs < 0 || degrees - checkDeg >= JAM_PROGRESS_DEG) {
+                    if (checkMs < 0 || (degrees - checkDeg) * dir >= JAM_PROGRESS_DEG) {
                         checkDeg = degrees;
                         checkMs = now;
                     } else if (now - checkMs >= JAM_MS) {
@@ -190,7 +283,9 @@ public class Indexer {
                     } else {
                         double back = retries == 1 ? BACKOFF_DEG : BACKOFF2_DEG;
                         state = State.BACKING_OFF;
-                        backoffTargetDeg = degrees - back;
+                        // GATE: back to the other end (closing on a ball: open again and let it pass)
+                        backoffTargetDeg = MODE == Mode.GATE ? (dir > 0 ? CLOSED_DEG : OPEN_DEG) : degrees - back;
+                        back = Math.abs(degrees - backoffTargetDeg);
                         jamDeg = degrees;
                         phaseStartMs = now;
                         event = String.format(Locale.US, "indexer jam at %.0f deg (target %.0f, %s): backing off %.0f deg, try %d",
@@ -201,10 +296,10 @@ public class Indexer {
                 break;
             case BACKING_OFF:
                 drive(ticks(backoffTargetDeg), BACKOFF_POWER);
-                if (degrees <= backoffTargetDeg + JAM_PROGRESS_DEG || now - phaseStartMs >= BACKOFF_MS) {
+                if ((degrees - backoffTargetDeg) * dir <= JAM_PROGRESS_DEG || now - phaseStartMs >= BACKOFF_MS) {
                     // How far it really went: a pinched ball can hold it both ways
-                    event = String.format(Locale.US, "indexer backed off %.0f of %.0f deg in %.0f ms", jamDeg - degrees,
-                            jamDeg - backoffTargetDeg, now - phaseStartMs);
+                    event = String.format(Locale.US, "indexer backed off %.0f of %.0f deg in %.0f ms", Math.abs(jamDeg - degrees),
+                            Math.abs(jamDeg - backoffTargetDeg), now - phaseStartMs);
                     state = State.SETTLING;
                     phaseStartMs = now;
                 }
@@ -248,15 +343,16 @@ public class Indexer {
     }
 
     private int targetTicks() {
-        return ticks(step * STEP_DEG);
+        return ticks(MODE == Mode.GATE ? gateDeg : step * STEP_DEG);
     }
 
     private static int ticks(double deg) {
         return (int) Math.round(deg / 360.0 * TICKS_PER_REV);
     }
 
+    /** STEPS: steps so far; GATE: 1 while open, 0 while closed. */
     public int stepCount() {
-        return step;
+        return MODE == Mode.GATE ? (open ? 1 : 0) : step;
     }
 
     /** Position read in the last update(). */
@@ -278,10 +374,10 @@ public class Indexer {
      * deg and then creeps back; the ball is already through). False while recovering from a jam.
      */
     public boolean arrived() {
-        return state == State.RUNNING && targetDegrees() - degrees <= ARRIVE_DEG;
+        return state == State.RUNNING && (targetDegrees() - degrees) * dir <= ARRIVE_DEG;
     }
 
-    /** Gave up on a jam: clear the ball, then step() again. */
+    /** Gave up on a jam: clear the ball, then step() / open() / close() again. */
     public boolean stuck() {
         return state == State.STUCK;
     }

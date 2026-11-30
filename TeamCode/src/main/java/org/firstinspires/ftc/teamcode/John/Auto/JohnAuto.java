@@ -29,6 +29,7 @@ import com.qualcomm.robotcore.util.ElapsedTime;
 import org.firstinspires.ftc.teamcode.John.Aimer;
 import org.firstinspires.ftc.teamcode.John.Dashboard.Drawing;
 import org.firstinspires.ftc.teamcode.John.Hardware.Flywheel;
+import org.firstinspires.ftc.teamcode.John.Hardware.Indexer;
 import org.firstinspires.ftc.teamcode.John.Hardware.Intake;
 import org.firstinspires.ftc.teamcode.John.Hardware.Shooter;
 import org.firstinspires.ftc.teamcode.John.Pedro.Constants;
@@ -417,6 +418,12 @@ public class JohnAuto extends LinearOpMode {
     public static double PARK_OVERHEAD_S = 1.0;
     public static double AIM_S = 0.8;   // John v2: the aim takes ~0.7 s (was 1.2)
     public static double VOLLEY_S = 3.2;   // John v2: 5 steps in 3.0-3.4 s (was 3.5)
+    /**
+     * John v3 single prong (Indexer.MODE GATE): keep the prong open this long, then close it (the whole
+     * train goes while it is open). A first guess (2026-11-29): the v3 plan's step 7 measures how long
+     * a train takes to clear.
+     */
+    public static double GATE_OPEN_S = 1.5;
     /** Hard limits per stage (seconds): past them the stage is dropped and the routine goes on. */
     public static double STEP_AIM_MAX_S = 6.0;
     public static double VOLLEY_MAX_S = 9.0;
@@ -844,6 +851,10 @@ public class JohnAuto extends LinearOpMode {
                             tracker.upCellName(), baseline[0]));
                 })
                 .setExecute(() -> {
+                    if (shooter.openSeconds() >= GATE_OPEN_S) {
+                        shooter.close();
+                        logEvent(String.format(Locale.US, "%s: gate closed after %.1f s open", name, GATE_OPEN_S));
+                    }
                     if (shooter.firing()) {
                         shooter.setPaused(!aimer.keepAim());   // bumped off aim: hold fire
                         if (aimer.event() != null) {
@@ -864,6 +875,10 @@ public class JohnAuto extends LinearOpMode {
                 limit(name + ": firing", VOLLEY_MAX_S, fire),
                 lazy(() -> {
                     shooter.setPaused(false);
+                    if (Indexer.MODE == Indexer.Mode.GATE && shooter.firing()) {
+                        shooter.close();   // the stage ran out of time with the prong open
+                        logEvent(name + ": gate closed (stage time limit)");
+                    }
                     if (!intake.status().equals("off")) {
                         intake.off();   // before any drive (a side switch, the park)
                         logEvent(name + ": intake off");

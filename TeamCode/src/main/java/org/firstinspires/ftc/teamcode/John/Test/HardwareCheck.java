@@ -110,8 +110,13 @@ public class HardwareCheck extends LinearOpMode {
                 "The other intake ran: intakeA / intakeB are swapped (John.xml ports, or the cables). Right intake, pushes out: flip JohnIntake.A_REVERSED."));
         steps.add(new Step("Intake B", "Hold RT: the intake RIGHT of the shooter pulls a ball IN. Only motor intakeB moves.",
                 "The other intake ran: intakeA / intakeB swapped. Right intake, pushes out: flip JohnIntake.B_REVERSED."));
-        steps.add(new Step("Indexer", "Press RT: the gate turns one step (90 deg) the way that feeds a ball to the flywheel. Angle goes up by 90.",
-                "Turned backward: flip JohnIndexer.REVERSED. Moved more or less than a quarter turn: TICKS_PER_REV / gearing."));
+        steps.add(Indexer.MODE == Indexer.Mode.GATE
+                ? new Step("Indexer", "Prong vertical down before INIT. Press RT: it opens (turns toward the flywheel, angle up to "
+                        + "OPEN_DEG); RT again: it closes (back to 0).",
+                        "Turned backward: flip JohnIndexer.REVERSED. Wrong amount: TICKS_PER_REV / gearing. Not closed at 0: "
+                                + "the prong was not vertical down at INIT (Mechanism Test: back zeroes it).")
+                : new Step("Indexer", "Press RT: the gate turns one step (90 deg) the way that feeds a ball to the flywheel. Angle goes up by 90.",
+                        "Turned backward: flip JohnIndexer.REVERSED. Moved more or less than a quarter turn: TICKS_PER_REV / gearing."));
         steps.add(new Step("Flywheel", "Hold RT (0.3 power): the wheel spins the way that launches a ball OUT, and RPM reads POSITIVE.",
                 "Spins backward: flip JohnFlywheel.REVERSED. Right way but RPM negative or 0: encoder cable / sign. "
                         + "New belt: rerun Flywheel Calibration either way."));
@@ -211,7 +216,7 @@ public class HardwareCheck extends LinearOpMode {
                 reading = String.format(Locale.US, "encoders moved: intakeA %+d, intakeB %+d (0 = no encoder cable)",
                         intakeA.getCurrentPosition() - startA, intakeB.getCurrentPosition() - startB);
             } else if (step.name.equals("Indexer")) {
-                if (rtPressed) indexer.step(1);
+                if (rtPressed) indexer.step(Indexer.MODE == Indexer.Mode.GATE && indexer.isOpen() ? -1 : 1);
                 indexer.update();
                 reading = String.format(Locale.US, "angle %.0f deg, target %.0f, %.2f A, %s", indexer.degrees(),
                         indexer.targetDegrees(), indexer.amps(), indexer.state());

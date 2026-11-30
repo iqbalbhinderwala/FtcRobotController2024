@@ -25,6 +25,7 @@ import org.firstinspires.ftc.teamcode.John.Dashboard.Drawing;
 import org.firstinspires.ftc.teamcode.John.Hardware.FallbackDrive;
 import org.firstinspires.ftc.teamcode.John.Hardware.Flywheel;
 import org.firstinspires.ftc.teamcode.John.Hardware.Defender;
+import org.firstinspires.ftc.teamcode.John.Hardware.Indexer;
 import org.firstinspires.ftc.teamcode.John.Hardware.Intake;
 import org.firstinspires.ftc.teamcode.John.Hardware.Shooter;
 import org.firstinspires.ftc.teamcode.John.Pedro.Constants;
@@ -598,8 +599,8 @@ public class JohnTeleOp extends LinearOpMode {
                 if (shooter.firing()) {
                     event = "indexer back: not while firing";
                 } else {
-                    shooter.indexer().step(-1);   // also clears a STUCK indexer
-                    event = "indexer one step back (unclog)";
+                    shooter.indexer().step(-1);   // GATE: close; STEPS: one step back; also clears STUCK
+                    event = Indexer.MODE == Indexer.Mode.GATE ? "indexer closed (unclog)" : "indexer one step back (unclog)";
                 }
             }
             boolean defenderTrigger = gamepad1.right_trigger > 0.5;
