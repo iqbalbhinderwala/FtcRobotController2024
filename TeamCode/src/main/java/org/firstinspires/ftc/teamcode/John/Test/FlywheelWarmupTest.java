@@ -18,7 +18,8 @@ import java.util.Locale;
 
 /**
  * Flywheel warm-up test, fully automatic (no balls, the robot does not drive, keep hands clear):
- * press START and wait about 3.5 minutes; everything is in the log for review.
+ * press START and wait about a minute (plus HOLD_S); everything is in the log for review. Run it on
+ * an external power supply at several voltages to check the voltage compensation (r3012-r3015).
  *
  * 1. COLD F: open-loop at each of LEARN_POWERS (scaled to Flywheel.NOMINAL_VOLTAGE, so a sagging
  *    battery does not change the push), LEARN_SETTLE_S each, the RPM averaged over the last
@@ -40,13 +41,30 @@ import java.util.Locale;
 public class FlywheelWarmupTest extends LinearOpMode {
 
     public static double TARGET_RPM = 2300;
-    /** Voltage-scaled powers for the F fit; the holding power was about 0.70-0.83 (11-13, 11-21). */
-    public static String LEARN_POWERS = "0.60,0.70,0.80";
-    public static double LEARN_SETTLE_S = 3.0;
+    /**
+     * Voltage-scaled powers for the F fit. John v3 (2026-11-29, r3012-r3015 on an external supply at
+     * 8.7-13.2 V): 0.5-1.0 covers ~1,800-4,100 RPM. A step the battery cannot give (it would need over
+     * full power) is left out of the fit.
+     */
+    public static String LEARN_POWERS = "0.50,0.60,0.70,0.80,0.90,1.00";
+    /**
+     * Each step's length; the RPM is averaged over its last LEARN_AVERAGE_S. John v3 (r3012-r3015):
+     * a +0.1 step settles within one encoder step (43 RPM) in 0.8-1.5 s, so 4 s leaves ~1.5 s of margin
+     * before the averaging window (Vex needed 7 s on its heavier wheel).
+     */
+    public static double LEARN_SETTLE_S = 4.0;
     public static double LEARN_AVERAGE_S = 1.0;
-    /** The first step of the cold F starts from rest: this much longer to get up to speed. */
+    /**
+     * The first step of each pass is longer by this much: the cold pass starts from rest (settled in
+     * 1.8-2.7 s) and the warm pass steps down from the last power to the first (1.6-2.2 s).
+     */
     public static double FIRST_STEP_EXTRA_S = 3.0;
-    public static double HOLD_S = 180;
+    /**
+     * Open-loop hold between the cold and the warm pass. 0 for a calibration (the two passes alone, ~60 s;
+     * the warm pass still shows the warm-up). 180 to measure the warm-up drift: r1247 (11-28) rose about
+     * 30 RPM in the first 35 s, then stayed flat.
+     */
+    public static double HOLD_S = 0;
     public static double REPORT_EVERY_S = 10;
 
     private enum Phase { COLD_F, HOLD, WARM_F, DONE }
@@ -71,7 +89,7 @@ public class FlywheelWarmupTest extends LinearOpMode {
 
         telemetry.addLine("John Flywheel Warm-up Test: no balls, the robot does not drive. Keep hands clear.");
         telemetry.addLine(String.format(Locale.US, "Press START and wait about %.1f min. A aborts.",
-                (2 * powers.length * LEARN_SETTLE_S + HOLD_S) / 60.0));
+                (2 * (powers.length * LEARN_SETTLE_S + FIRST_STEP_EXTRA_S) + HOLD_S) / 60.0));
         telemetry.addData("Log", log.error().isEmpty() ? log.fileName() : "ERROR " + log.error());
         telemetry.update();
         waitForStart();
@@ -82,6 +100,7 @@ public class FlywheelWarmupTest extends LinearOpMode {
         int step = 0;
         List<double[]> points = new ArrayList<>();   // {power 12 V, rpm}
         List<Double> window = new ArrayList<>();
+        boolean fullPower = false;   // this step reached full power during its averaging window
         double coldF = Double.NaN, warmF = Double.NaN, holdPower = Double.NaN;
         List<double[]> holdAverages = new ArrayList<>();   // {t since hold start, avg rpm}
         List<Double> reportWindow = new ArrayList<>();
@@ -109,15 +128,22 @@ public class FlywheelWarmupTest extends LinearOpMode {
             switch (phase) {
                 case COLD_F:
                 case WARM_F:
-                    double settle = LEARN_SETTLE_S + (phase == Phase.COLD_F && step == 0 ? FIRST_STEP_EXTRA_S : 0.0);
+                    double settle = LEARN_SETTLE_S + (step == 0 ? FIRST_STEP_EXTRA_S : 0.0);
                     if (phaseTimer.seconds() >= settle - LEARN_AVERAGE_S) {
                         window.add(rpm);
+                        if (power >= 0.999) {
+                            fullPower = true;   // the battery could not give the voltage-scaled power
+                        }
                     }
                     if (phaseTimer.seconds() >= settle) {
                         double avg = average(window);
-                        points.add(new double[]{powers[step], avg});
-                        event = String.format(Locale.US, "%s: power %.2f (12 V) -> %.0f RPM",
-                                phase == Phase.COLD_F ? "cold" : "warm", powers[step], avg);
+                        if (!fullPower) {
+                            points.add(new double[]{powers[step], avg});
+                        }
+                        event = String.format(Locale.US, "%s: power %.2f (12 V) -> %.0f RPM%s",
+                                phase == Phase.COLD_F ? "cold" : "warm", powers[step], avg,
+                                fullPower ? " (at full power: not used)" : "");
+                        fullPower = false;
                         window.clear();
                         step++;
                         phaseTimer.reset();

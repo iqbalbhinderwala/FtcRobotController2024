@@ -60,16 +60,25 @@ public class Flywheel {
      * Boost when more than this below the target (also after a deep dip from a ball). 150 vs 300
      * (r0051 vs r0050, 30 balls each): deepest dip 200 vs 243 RPM, back in the band within 0.19 vs
      * 0.48 s, never past the band afterwards.
+     * John v3 (stopgap, 2026-11-29): 650, BOOST_EXIT_RPM + 150 as Flywheel Calibration tests it; it
+     * must stay above BOOST_EXIT_RPM or the boost flips on and off every loop. A ball's dip now gets a
+     * boost only past 650 below; smaller dips are left to the PIDF. Revisit with the dip and recovery
+     * test (v3 plan step 6): v3 dips are deeper (~1,000 RPM with no controller).
      */
-    public static double BOOST_ENTER_RPM = 150;
+    public static double BOOST_ENTER_RPM = 650;
     /**
      * ... until within this of it. Calibrated 2026-10-23 (r0046, 13.3 V, F 20.5): with the hand-off 50-150
      * below and any I up to 1, cold starts peaked at most 100 above the target (inside the "at speed"
      * band) and were ready in about 1.7-1.8 s; later hand-offs are faster.
      * John v2 (gear belt, r1057, 13.1 V, F 23.31): 100 below with I 1 never passed +100 in either
      * pass, ready in 2.2-2.6 s; 200 below overshot 143 in most trials.
+     * John v3 (light wheel, stopgap, 2026-11-29): 500. Flywheel Calibration r3017 (2300) / r3019
+     * (2800), ~13 V, 5 ms loop: 100 and 200 overshot 114-243 (fail), 300-500 within 100. The hub's
+     * speed reading lags 40-50 ms and the wheel gains ~5,000 RPM/s, and the match loops are slower
+     * (Auto ~24 ms, TeleOp ~32 ms): simulated from those trials, 500 passes 100% at 24-32 ms (90% at
+     * 57 ms), 400 87-100%, 300 32-64%. Revisit after the match loops get bulk reads (likely 400).
      */
-    public static double BOOST_EXIT_RPM = 100;
+    public static double BOOST_EXIT_RPM = 500;
     /** Battery voltage the open-loop power and F are given for. */
     public static double NOMINAL_VOLTAGE = 12.0;
     /**
@@ -434,6 +443,11 @@ public class Flywheel {
 
     public double ticksPerSecond() {
         return motor.getVelocity();
+    }
+
+    /** The speed read now (rpm() is the one update() last read; they differ only between updates). */
+    public double readRpm() {
+        return motor.getVelocity() / ticksPerRev() * 60.0;
     }
 
     public double amps() {

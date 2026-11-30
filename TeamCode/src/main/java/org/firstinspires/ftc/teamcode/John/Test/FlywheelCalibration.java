@@ -52,14 +52,37 @@ public class FlywheelCalibration extends LinearOpMode {
     public static double TARGET_RPM = 2300;
     public static double TARGET_STEP_RPM = 50;
     // ---- F learning ----
-    public static String LEARN_POWERS = "0.3,0.4,0.5";
-    public static double LEARN_SETTLE_MS = 2500;
-    public static double LEARN_AVERAGE_MS = 700;
+    /**
+     * John v3 (light flywheel, 2026-11-29): holding 2300 takes ~0.59 at 12 V, so 0.5-0.7 brackets it
+     * (v2 used 0.3-0.5 for a holding power of ~0.76, extrapolating). The Warm-up Test is the fuller F
+     * calibration (6 powers, cold and warm).
+     */
+    public static String LEARN_POWERS = "0.5,0.6,0.7";
+    /**
+     * John v3 (r3012-r3015): a +0.1 step settles within 43 RPM in 0.8-1.5 s, from rest in 1.8-2.7 s.
+     * The first step here starts from rest with no extra time, so 5 s (averaged over the last 1 s)
+     * leaves ~1.3 s of margin for it.
+     */
+    public static double LEARN_SETTLE_MS = 5000;
+    public static double LEARN_AVERAGE_MS = 1000;
     public static boolean USE_LEARNED_F = true;
     // ---- Hand-off sweep ----
-    public static String EXIT_VALUES = "50,100,150,200";
-    public static String I_VALUES = "0,0.5,1,3";
+    /**
+     * John v3 (r3017 at 2300, r3019 at 2800; ~13 V): 100 and 200 overshot 114-243 RPM, 300-500 stayed
+     * within 100 at both speeds (300 the fastest, ready in ~0.5 s at 2300).
+     */
+    public static String EXIT_VALUES = "200,300,400,500";
+    /** John v3: I 0 and 0.5 made no consistent difference (r3017, r3019); 1 and 3 were dropped in v2. */
+    public static String I_VALUES = "0,0.5";
     public static int REPEATS = 2;
+    /**
+     * Simulate a slower OpMode loop: the flywheel control (Flywheel.update(): boost on/off, hand-off,
+     * trim) runs only every SIM_LOOP_MS, as in Auto (~24 ms) or TeleOp (~32 ms; day 2, 2026-11-15),
+     * while the speed is still read and logged every loop (~5 ms), so the overshoot is measured as
+     * precisely as before. 0 = control every loop. A hand-off that passes at 30-40 here should pass in
+     * the match programs.
+     */
+    public static double SIM_LOOP_MS = 0;
     public static double OBSERVE_MS = 3000;
     /**
      * A trial is fine when the peak stays within this of the target: Flywheel.TOLERANCE_RPM, so once
@@ -136,6 +159,7 @@ public class FlywheelCalibration extends LinearOpMode {
         ElapsedTime inTolerance = new ElapsedTime();
         boolean wasInTolerance = false;
         ElapsedTime telemetryTimer = new ElapsedTime();
+        ElapsedTime controlTimer = new ElapsedTime();
 
         while (opModeIsActive()) {
             for (LynxModule hub : hubs) {
@@ -185,7 +209,8 @@ public class FlywheelCalibration extends LinearOpMode {
                         phase = Phase.COOL;
                         flywheel.setBrakeWhenOff(true);
                         flywheel.setOn(false);
-                        event = "sweep (current F " + Flywheel.F + ")";
+                        event = "sweep (current F " + Flywheel.F + ", control every "
+                                + (SIM_LOOP_MS > 0 ? SIM_LOOP_MS + " ms" : "loop") + ")";
                     }
                     phaseTimer.reset();
                     coldTimer.reset();
@@ -199,8 +224,11 @@ public class FlywheelCalibration extends LinearOpMode {
                 event = "applied: " + result;
             }
 
-            flywheel.update();
-            double rpm = flywheel.rpm();
+            if (SIM_LOOP_MS <= 0 || controlTimer.milliseconds() >= SIM_LOOP_MS) {
+                controlTimer.reset();
+                flywheel.update();
+            }
+            double rpm = flywheel.readRpm();   // every loop, even when the control runs slower
             boolean withinTol = Math.abs(rpm - TARGET_RPM) <= Flywheel.TOLERANCE_RPM;
             if (withinTol && !wasInTolerance) {
                 inTolerance.reset();
