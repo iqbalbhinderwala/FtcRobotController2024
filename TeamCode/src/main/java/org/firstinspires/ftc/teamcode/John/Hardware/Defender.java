@@ -29,8 +29,11 @@ public class Defender {
     public static double STOWED_POSITION = 0.2;
     /** Servo position folded out, close to horizontal (calibrated 2026-11-07: 0.8; v2 the same). */
     public static double DEPLOYED_POSITION = 0.8;
-    /** Brace straight up (2026-11-07). */
-    public static double UPRIGHT_POSITION = 0.5;
+    /**
+     * BLOCK: the brace straight up (vertical at 0.5, 2026-11-07): it blocks an opponent at the shooter
+     * side, but also the robot's own shots, so the TeleOp folds it OUT when a shot starts.
+     */
+    public static double BLOCK_POSITION = 0.5;
     /** Time the brace takes to swing fully (for deployed() / stowed() checks). */
     public static double MOVE_MS = 600;
     /**
@@ -49,6 +52,7 @@ public class Defender {
     private final com.qualcomm.robotcore.util.ElapsedTime sinceMove = new com.qualcomm.robotcore.util.ElapsedTime();
     private double position = Double.NaN;
     private Boolean deployed;   // null until the first stow() / deploy()
+    private boolean blocking;   // block() was the last command
     private boolean relaxed;
     private boolean autoRelax;
 
@@ -70,6 +74,7 @@ public class Defender {
         if (Double.isNaN(DEPLOYED_POSITION)) return;
         move(DEPLOYED_POSITION);
         deployed = true;
+        blocking = false;
         autoRelax = RELAX_AFTER_MOVE;
     }
 
@@ -78,7 +83,22 @@ public class Defender {
         if (Double.isNaN(STOWED_POSITION)) return;
         move(STOWED_POSITION);
         deployed = false;
+        blocking = false;
         autoRelax = RELAX_AFTER_MOVE;
+    }
+
+    /** Straight up (BLOCK_POSITION): blocks the shooter side, and the robot's own shots. */
+    public void block() {
+        if (Double.isNaN(BLOCK_POSITION)) return;
+        move(BLOCK_POSITION);
+        deployed = null;
+        blocking = true;
+        autoRelax = false;   // held up
+    }
+
+    /** block() was the last command. */
+    public boolean isBlocking() {
+        return blocking;
     }
 
     public static boolean calibrated() {
@@ -89,6 +109,7 @@ public class Defender {
     public void setPosition(double p) {
         move(p);
         deployed = null;
+        blocking = false;
         autoRelax = false;
     }
 
@@ -159,7 +180,7 @@ public class Defender {
         if (relaxed) {
             return deployed == null ? "RELAXED (no signal)" : (deployed ? "deployed" : "stowed") + " (relaxed)";
         }
-        String state = deployed == null ? (Double.isNaN(position) ? "not driven" : "manual")
+        String state = blocking ? "BLOCK" : deployed == null ? (Double.isNaN(position) ? "not driven" : "manual")
                 : deployed ? (isDeployed() ? "DEPLOYED" : "deploying") : (isStowed() ? "stowed" : "stowing");
         return Double.isNaN(position) ? state : String.format(java.util.Locale.US, "%s (%.3f)", state, position);
     }

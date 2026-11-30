@@ -139,7 +139,10 @@ import java.util.Locale;
  *   Y                      indexer one step (90 deg) backward, to clear a jam by hand (not while firing)
  *   X                      flywheel pre-spin on / off (off at the start; see PRESPIN_IN_ZONE)
  *   left trigger           sticks linear / curved (linear at the start; see CURVED_DRIVE)
- *   right trigger (press)  defender brace out / in (Defender; the first press folds it out). It is not
+ *   right trigger          defender brace: a short press (let go within DEFENDER_BLOCK_HOLD_MS) folds it
+ *                          OUT / in (from BLOCK: out); held DEFENDER_BLOCK_HOLD_MS: BLOCK (straight up,
+ *                          Defender.BLOCK_POSITION). In BLOCK, A (a shot) folds it OUT first: straight up it
+ *                          would block the balls. It is not
  *                          held once there (Defender.RELAX_AFTER_MOVE). Nothing moves until pressed
  *
  * ROBOT_CENTRIC (off by default; field-centric is preferred): the left stick drives relative to the robot, "forward" toward the intake
@@ -296,6 +299,8 @@ public class JohnTeleOp extends LinearOpMode {
     public static double PRESPIN_MARGIN_DEG = 10.0;
     /** Keep spinning this long after leaving the zone (driving along its edge). */
     public static double PRESPIN_HOLD_S = 3.0;
+    /** Right trigger held this long: defender BLOCK (a shorter press: OUT / in). */
+    public static double DEFENDER_BLOCK_HOLD_MS = 500;
     /**
      * After a shot is cancelled (A let go, the sticks), keep the flywheel spinning this long, so a
      * new press does not start from a coasting flywheel. Day 2 (2026-11-15): 30 of 49 "A let go"
@@ -359,6 +364,8 @@ public class JohnTeleOp extends LinearOpMode {
         Intake intake = new Intake(hardwareMap);
         Defender defender = new Defender(hardwareMap);
         boolean defenderTriggerDown = false;
+        boolean defenderHeldDone = false;
+        ElapsedTime defenderPress = new ElapsedTime();
         Boolean defenderOut = null;   // null until the first press
         FallbackDrive fallback = new FallbackDrive(hardwareMap);
 
@@ -603,9 +610,21 @@ public class JohnTeleOp extends LinearOpMode {
                     event = Indexer.MODE == Indexer.Mode.GATE ? "indexer closed (unclog)" : "indexer one step back (unclog)";
                 }
             }
+            // Right trigger: short press OUT / in, held DEFENDER_BLOCK_HOLD_MS BLOCK (acts on letting go /
+            // on the hold time, so a short press is told from a long one)
             boolean defenderTrigger = gamepad1.right_trigger > 0.5;
             if (defenderTrigger && !defenderTriggerDown) {
-                if (Boolean.TRUE.equals(defenderOut)) {
+                defenderPress.reset();
+                defenderHeldDone = false;
+            }
+            if (defenderTrigger && !defenderHeldDone && defenderPress.milliseconds() >= DEFENDER_BLOCK_HOLD_MS) {
+                defender.block();
+                defenderOut = true;
+                defenderHeldDone = true;
+                event = "defender BLOCK (right trigger held)";
+            }
+            if (!defenderTrigger && defenderTriggerDown && !defenderHeldDone) {
+                if (Boolean.TRUE.equals(defenderOut) && !defender.isBlocking()) {
                     defender.stow();
                     defenderOut = false;
                 } else {
@@ -615,6 +634,11 @@ public class JohnTeleOp extends LinearOpMode {
                 event = "defender " + (defenderOut ? "OUT" : "in") + " (right trigger)";
             }
             defenderTriggerDown = defenderTrigger;
+            if (shootHeld && defender.isBlocking()) {
+                defender.deploy();   // straight up it would block the balls
+                defenderOut = true;
+                event = "defender OUT (A: BLOCK would stop the shots)";
+            }
             defender.update();
             if (gamepad1.leftStickButtonWasPressed()) {
                 forwardIsB = !forwardIsB;
