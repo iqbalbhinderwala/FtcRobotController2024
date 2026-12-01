@@ -420,10 +420,11 @@ public class JohnAuto extends LinearOpMode {
     public static double VOLLEY_S = 3.2;   // John v2: 5 steps in 3.0-3.4 s (was 3.5)
     /**
      * John v3 single prong (Indexer.MODE GATE): keep the prong open this long, then close it (the whole
-     * train goes while it is open). A first guess (2026-11-29): the v3 plan's step 7 measures how long
-     * a train takes to clear.
+     * train goes while it is open). 2026-11-30 (Train Recorder r3051): the last ball reaches the
+     * flywheel 1.11-1.19 s after the prong opens with 3 balls, 1.41-1.63 s with 4 (Auto fires 4):
+     * 1.8 = the slowest 4-ball train + 0.15 s.
      */
-    public static double GATE_OPEN_S = 1.5;
+    public static double GATE_OPEN_S = 1.8;
     /** Hard limits per stage (seconds): past them the stage is dropped and the routine goes on. */
     public static double STEP_AIM_MAX_S = 6.0;
     public static double VOLLEY_MAX_S = 9.0;
