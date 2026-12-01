@@ -439,7 +439,7 @@ public class JohnAuto extends LinearOpMode {
     private static final String LOG_HEADER = "t_s,step,x,y,h_deg,follower,shooter,intake,intake_a_tps,intake_b_tps,target_x,target_y,"
             + "target_src,up_cell,tags,watchdog,idx_deg,idx_target_deg,idx_amps,cam_x,cam_y,cam_err_in,"
             + "hive,up_height_in,fw_rpm,fw_target,fw_mode,fw_amps,fw_f,battery_v,"
-            + "pod_x,pod_y,pp_vx,pp_vy,pp_w_dps,pp_loop_us,event";
+            + "pod_x,pod_y,pp_vx,pp_vy,pp_w_dps,pp_loop_us," + org.firstinspires.ftc.teamcode.John.Pedro.DriveLog.HEADER + ",event";
 
     private Follower follower;
     private ForesightConfig foresight;
@@ -1767,6 +1767,7 @@ public class JohnAuto extends LinearOpMode {
         double[] t = tracker.target();
         Object[] cam = TagLocalizer.logCheck(frame, p);   // odometry check (camera position, odometry heading)
         Object[] pods = watchdog.podReadings();   // raw pod counts and Pinpoint velocities (no extra read)
+        Object[] drv = org.firstinspires.ftc.teamcode.John.Pedro.DriveLog.readings(follower);   // wheel powers, path errors
         Flywheel fw = shooter.flywheel();
         log.row(clock.seconds(), step, p.x(), p.y(), Math.toDegrees(p.heading()), follower.mode(),
                 shooter.status(), intake.status(), intake.velocityA(), intake.velocityB(), t[0], t[1], tracker.source(), tracker.upCellName(),
@@ -1774,7 +1775,8 @@ public class JohnAuto extends LinearOpMode {
                 shooter.indexer().targetDegrees(), nullIfNaN(shooter.indexer().lastAmps()), cam[0], cam[1], cam[2],
                 tracker.hiveStateName(), Double.isNaN(tracker.upHeight()) ? null : tracker.upHeight(),
                 fw.rpm(), fw.isOn() ? fw.targetRpm() : 0.0, fw.mode(), fw.isOn() ? nullIfNaN(fw.lastAmps()) : null,
-                fw.effectiveF(), fw.voltage(), pods[0], pods[1], pods[2], pods[3], pods[4], pods[5], event);
+                fw.effectiveF(), fw.voltage(), pods[0], pods[1], pods[2], pods[3], pods[4], pods[5],
+                drv[0], drv[1], drv[2], drv[3], drv[4], drv[5], event);
     }
 
     private static Double nullIfNaN(double v) {

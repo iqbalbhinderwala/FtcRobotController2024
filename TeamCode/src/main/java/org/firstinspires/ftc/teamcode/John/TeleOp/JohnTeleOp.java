@@ -317,7 +317,7 @@ public class JohnTeleOp extends LinearOpMode {
     private static final String LOG_HEADER = "t_s,shot,x,y,h_deg,aim_deg,target_x,target_y,target_src,"
             + "distance,rpm_target,rpm,flywheel_mode,indexer_step,tags,up_cell,watchdog,"
             + "stick_fwd,stick_left,stick_turn,heading_hold_deg,battery_v,cam_x,cam_y,cam_err_in,intake,intake_a_tps,intake_b_tps,buttons,"
-            + "pod_x,pod_y,pp_vx,pp_vy,pp_w_dps,pp_loop_us,event";
+            + "pod_x,pod_y,pp_vx,pp_vy,pp_w_dps,pp_loop_us," + org.firstinspires.ftc.teamcode.John.Pedro.DriveLog.HEADER + ",event";
 
     private Follower follower;
     private ForesightConfig foresight;
@@ -584,7 +584,7 @@ public class JohnTeleOp extends LinearOpMode {
         log.row(0.0, shot, start.x(), start.y(), Math.toDegrees(start.heading()), null, null, null, null, null, null,
                 null, null, null, null, tracker.upCellName(), watchdog.state(), null, null, null, null,
                 shooter.flywheel().voltage(), null, null, null, intake.status(), null, null, null,
-                null, null, null, null, null, null,
+                null, null, null, null, null, null, null, null, null, null, null, null,
                 String.format(Locale.US, "start %s at %s (%s)%s", red ? "red" : "blue", Drawing.format(start),
                         startFrom == Start.AUTO ? "from the autonomous"
                                 : wallFound != null ? walls.describe(MIN_START_SAMPLES)
@@ -598,7 +598,7 @@ public class JohnTeleOp extends LinearOpMode {
             log.row(0.0, shot, start.x(), start.y(), Math.toDegrees(start.heading()), null, null, null, null, null, null,
                     null, null, null, null, tracker.upCellName(), watchdog.state(), null, null, null, null,
                     shooter.flywheel().voltage(), null, null, null, intake.status(), null, null, null,
-                    null, null, null, null, null, null,
+                    null, null, null, null, null, null, null, null, null, null, null, null,
                     String.format(Locale.US, "WARNING at START: the camera has seen no HIVE tag yet (%.1f s of INIT, "
                             + "%d frames)", initTimer.seconds(), initFrames));
         }
@@ -1174,6 +1174,7 @@ public class JohnTeleOp extends LinearOpMode {
 
             Object[] cam = TagLocalizer.logCheck(frame, pose);   // odometry check (camera position, odometry heading)
             Object[] pods = watchdog.podReadings();   // raw pod counts and Pinpoint velocities (no extra read)
+            Object[] drv = org.firstinspires.ftc.teamcode.John.Pedro.DriveLog.readings(follower);   // wheel powers, path errors
             log.row(clock.seconds(), shot, pose.x(), pose.y(), Math.toDegrees(pose.heading()),
                     aimPose == null ? null : Math.toDegrees(aimPose.heading()), target[0], target[1], tracker.source(),
                     distance, shooter.flywheel().isOn() ? shooter.flywheel().targetRpm() : 0.0, shooter.flywheel().rpm(),
@@ -1181,7 +1182,8 @@ public class JohnTeleOp extends LinearOpMode {
                     tracker.upCellName(), state, stickFwd, stickLeft, stickTurn,
                     Double.isNaN(headingHold) ? null : Math.toDegrees(headingHold), shooter.flywheel().voltage(),
                     cam[0], cam[1], cam[2], intake.status(), intake.velocityA(), intake.velocityB(), buttonsHeld(),
-                    pods[0], pods[1], pods[2], pods[3], pods[4], pods[5], event);
+                    pods[0], pods[1], pods[2], pods[3], pods[4], pods[5],
+                    drv[0], drv[1], drv[2], drv[3], drv[4], drv[5], event);
         }
         shooter.stop();
         intake.off();
