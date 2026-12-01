@@ -76,6 +76,18 @@ public class Indexer {
      * to start; tune live (Dashboard JohnIndexer), NaN / -1 keep the SDK's.
      */
     public static double POSITION_P = 20;
+    /**
+     * GATE, opening only: full power (no position control) from closed until FAST_OPEN_UNTIL_DEG, then
+     * position control finishes to OPEN_DEG and holds. 2026-11-30 (31 opens): position control took 0.31 s
+     * to the 50 deg release, ramping the Core Hex that could turn it in well under 0.1 s. The momentum
+     * carries it past the release; position control stops it (its overshoot is harmless: more open).
+     * Closing stays as it is. FAST_OPEN_MAX_MS: position control takes over anyway (a jammed ball).
+     * Off until tested (Mechanism Test RB / Train Recorder: indexer_deg against time).
+     */
+    public static boolean FAST_OPEN = false;
+    public static double FAST_OPEN_POWER = 1.0;
+    public static double FAST_OPEN_UNTIL_DEG = 45;
+    public static double FAST_OPEN_MAX_MS = 250;
     public static int TOLERANCE_TICKS = 2;
     public static double STEP_DEG = 90;
     public static double POWER = 1.0;
@@ -146,6 +158,8 @@ public class Indexer {
     /** Encoder counts lost in an Expansion Hub power loss (it counts from 0 again where the prong is). */
     private int offsetTicks;
     private int lastRawTicks;
+    private boolean fastOpening;
+    private double fastStartMs;
 
     /**
      * The encoder was zeroed (closed) in this app session. The hub keeps counting between OpModes, so
@@ -209,13 +223,19 @@ public class Indexer {
 
     /** GATE: turn the prong to OPEN_DEG (the train goes). Also clears STUCK. */
     public void open() {
+        boolean wasOpen = open;
         open = true;
         setGateAngle(OPEN_DEG);
+        if (FAST_OPEN && MODE == Mode.GATE && !wasOpen && state == State.RUNNING && degrees < FAST_OPEN_UNTIL_DEG) {
+            fastOpening = true;
+            fastStartMs = timer.milliseconds();
+        }
     }
 
     /** GATE: turn the prong back to CLOSED_DEG (blocks the next balls). Also clears STUCK. */
     public void close() {
         open = false;
+        fastOpening = false;
         setGateAngle(CLOSED_DEG);
     }
 
@@ -270,6 +290,32 @@ public class Indexer {
             dir = targetDegrees() >= degrees ? 1 : -1;
         }
         double error = (targetDegrees() - degrees) * dir;   // how far still to go, in the move's direction
+
+        // Fast open: full power until FAST_OPEN_UNTIL_DEG, then the position control below takes over
+        if (fastOpening) {
+            if (degrees >= FAST_OPEN_UNTIL_DEG || now - fastStartMs >= FAST_OPEN_MAX_MS || state != State.RUNNING
+                    || !open) {
+                fastOpening = false;
+                runToPosition = false;          // drive() sets the target, then RUN_TO_POSITION, then POWER
+                targetSent = Integer.MIN_VALUE;
+                powerSent = Double.NaN;
+                event = String.format(Locale.US, "indexer fast open: %.0f deg after %.0f ms, position control to %.0f",
+                        degrees, now - fastStartMs, OPEN_DEG);
+            } else {
+                if (runToPosition) {
+                    motor.setMode(DcMotor.RunMode.RUN_WITHOUT_ENCODER);
+                    runToPosition = false;
+                }
+                if (powerSent != FAST_OPEN_POWER) {
+                    motor.setPower(FAST_OPEN_POWER);
+                    powerSent = FAST_OPEN_POWER;
+                }
+                targetSetMs = now;   // the jam checks start once position control has it
+                checkMs = -1;
+                highAmpsSinceMs = -1;
+                return;
+            }
+        }
 
         switch (state) {
             case RUNNING:
