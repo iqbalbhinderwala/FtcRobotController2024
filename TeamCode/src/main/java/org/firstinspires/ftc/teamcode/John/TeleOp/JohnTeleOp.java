@@ -132,7 +132,9 @@ import java.util.Locale;
  * gamepad1:
  *   left stick             drive (field-centric)
  *   right stick X          turn;  right stick button (hold): aim assist
- *   A (hold)               shoot: move into range, aim, fire (let go: cancel)
+ *   A (hold)               shoot: move into range, aim, fire (let go: cancel). Driving with the left
+ *                          stick while A is held keeps the heading on the CELL; let go of the stick
+ *                          (A still held) to fire. The turn stick cancels.
  *   bumpers (press)        intake on / off (toggle; A turns it off);  B (hold): intake reverse while held.
  *                          Driving toward an intake end runs only that intake; standing still (or
  *                          sideways) both
@@ -211,6 +213,13 @@ public class JohnTeleOp extends LinearOpMode {
     public static double HEADING_HOLD_SETTLE_DPS = 20.0;
     /** A stick moved this far cancels an aim / volley. */
     public static double CANCEL_STICK = 0.3;
+    /**
+     * A held and the left stick drives (2026-11-30, the driver's ask): instead of cancelling, John keeps
+     * its heading on the up CELL (aim assist) and the flywheel spinning while the driver drives; letting
+     * go of the left stick (A still held) runs the normal shot from there. The turn stick still cancels.
+     * false = the old behavior (any stick past CANCEL_STICK cancels).
+     */
+    public static boolean AIM_WHILE_DRIVING = true;
     /** Aim assist: turn power per radian of heading error, at most AIM_ASSIST_MAX_TURN. */
     public static double AIM_ASSIST_KP = 1.5;
     public static double AIM_ASSIST_MAX_TURN = 0.6;
@@ -605,6 +614,7 @@ public class JohnTeleOp extends LinearOpMode {
         }
 
         int hubResetsAtStart = HubReads.resets();
+        boolean driveAim = false;   // A held while the driver drives: heading on the CELL, fire on stopping
         LoopProfiler prof = new LoopProfiler("teleop", "reads", "camera", "control", "follower", "fallback",
                 "shooter", "telemetry", "dashboard", "log");
         while (opModeIsActive()) {
@@ -809,10 +819,29 @@ public class JohnTeleOp extends LinearOpMode {
                 }
                 shotLatched = false;
             }
+            boolean turning = Math.abs(stickTurn) > CANCEL_STICK;
             if (shot != Shot.IDLE && sticksMoved) {
-                cancelShot("cancelled: driver took over");
-                event = "shot cancelled: sticks";
-                spinHoldUntilS = clock.seconds() + SPIN_HOLD_AFTER_CANCEL_S;
+                if (AIM_WHILE_DRIVING && shootHeld && !turning && !lost) {
+                    cancelShot("driving: heading on the CELL, stop to fire");
+                    driveAim = true;
+                    event = "shot paused: driving with A held (heading on the CELL; stop to fire)";
+                } else {
+                    cancelShot("cancelled: driver took over");
+                    event = "shot cancelled: sticks";
+                    spinHoldUntilS = clock.seconds() + SPIN_HOLD_AFTER_CANCEL_S;
+                }
+            }
+            if (driveAim) {
+                if (!shootHeld || lost || turning) {
+                    driveAim = false;
+                    event = !shootHeld ? "shot cancelled: A let go" : lost ? "shot cancelled: odometry lost"
+                            : "shot cancelled: sticks (turn)";
+                    spinHoldUntilS = clock.seconds() + SPIN_HOLD_AFTER_CANCEL_S;
+                } else if (stickFwd == 0.0 && stickLeft == 0.0) {
+                    // Stopped with A still held: the normal shot from here (moves into range if needed)
+                    driveAim = false;
+                    event = watchdog.ok() ? "stopped: " + requestShot() : "can't aim: odometry " + watchdog.state();
+                }
             }
             if (shot != Shot.IDLE && watchdog.lost()) {
                 cancelShot("cancelled: odometry lost");
@@ -968,19 +997,19 @@ public class JohnTeleOp extends LinearOpMode {
                 // Heading hold: forget it while the driver turns (or aim assist owns the heading); take
                 // the heading again once the turn has settled
                 boolean translating = stickFwd != 0.0 || stickLeft != 0.0;
-                if (!HEADING_HOLD || stickTurn != 0.0 || assistHeld) {
+                if (!HEADING_HOLD || stickTurn != 0.0 || assistHeld || driveAim) {
                     headingHold = Double.NaN;
                 } else if (Double.isNaN(headingHold)
                         && Math.abs(follower.velocity().omega) < Math.toRadians(HEADING_HOLD_SETTLE_DPS)) {
                     headingHold = pose.heading();
                 }
-                if (!assistHeld && translating && !Double.isNaN(headingHold)) {
+                if (!assistHeld && !driveAim && translating && !Double.isNaN(headingHold)) {
                     DrivePowers locked = ManualDrive.headingLock(follower,
                             Controller.proportional(HEADING_HOLD_KP), powers, headingHold);
                     double turn = Math.max(-HEADING_HOLD_MAX_TURN, Math.min(HEADING_HOLD_MAX_TURN, locked.turn()));
                     powers = new DrivePowers(locked.forward(), locked.strafe(), turn);
                 }
-                if (assistHeld) {
+                if (assistHeld || driveAim) {
                     // Aim assist: the driver drives, the heading locks onto the CELL
                     DrivePowers locked = ManualDrive.headingLock(follower,
                             Controller.proportional(AIM_ASSIST_KP), powers, aimer.aimHeading(pose));
@@ -1076,7 +1105,7 @@ public class JohnTeleOp extends LinearOpMode {
                 event = event == null ? spinEvent : event + "; " + spinEvent;
             }
             boolean spinHold = clock.seconds() < spinHoldUntilS;   // just after a cancel: keep it spinning
-            shooter.setSpin(shot != Shot.IDLE || visionShot || prespin || spinHold);
+            shooter.setSpin(shot != Shot.IDLE || visionShot || prespin || spinHold || driveAim);
             String shooterEvent = shooter.update();
             if (shooterEvent != null) {
                 event = event == null ? shooterEvent : event + "; " + shooterEvent;
@@ -1122,7 +1151,9 @@ public class JohnTeleOp extends LinearOpMode {
             } else if (!watchdog.ok()) {
                 telemetry.addLine("!!! ODOMETRY PAUSED: IMU drive");
             }
-            if (shot != Shot.IDLE) {
+            if (driveAim) {
+                telemetry.addLine(">>> AIMING WHILE DRIVING: stop to fire");
+            } else if (shot != Shot.IDLE) {
                 telemetry.addLine(">>> " + shot + (shotStatus.isEmpty() ? "" : ": " + shotStatus));
             } else if (zone == null) {
                 telemetry.addLine(">>> IN RANGE: hold A to shoot");
