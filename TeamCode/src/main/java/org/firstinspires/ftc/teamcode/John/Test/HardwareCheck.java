@@ -173,8 +173,8 @@ public class HardwareCheck extends LinearOpMode {
             if (at != lastAt) {
                 // Entering a step: references for "what moved"
                 for (int i = 0; i < 4; i++) driveStart[i] = drive[i].getCurrentPosition();
-                startA = intakeA.getCurrentPosition();
-                startB = intakeB.getCurrentPosition();
+                startA = intake.positionA();
+                startB = intake.positionB();
                 peakRpm = 0;
                 lastAt = at;
             }
@@ -213,8 +213,8 @@ public class HardwareCheck extends LinearOpMode {
             } else if (step.name.equals("Intake A") || step.name.equals("Intake B")) {
                 boolean a = step.name.endsWith("A");
                 if (rt) intake.only(a ? Intake.Side.A : Intake.Side.B, INTAKE_POWER);
-                reading = String.format(Locale.US, "encoders moved: intakeA %+d, intakeB %+d (0 = no encoder cable)",
-                        intakeA.getCurrentPosition() - startA, intakeB.getCurrentPosition() - startB);
+                reading = String.format(Locale.US, "encoders moved (+ = in): intakeA %+d, intakeB %+d (0 = no encoder cable)",
+                        intake.positionA() - startA, intake.positionB() - startB);
             } else if (step.name.equals("Indexer")) {
                 if (rtPressed) indexer.step(Indexer.MODE == Indexer.Mode.GATE && indexer.isOpen() ? -1 : 1);
                 indexer.update();

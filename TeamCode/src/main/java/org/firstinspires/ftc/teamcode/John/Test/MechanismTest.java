@@ -12,6 +12,7 @@ import com.qualcomm.robotcore.hardware.DcMotorSimple;
 import com.qualcomm.robotcore.util.ElapsedTime;
 
 import org.firstinspires.ftc.robotcore.external.navigation.CurrentUnit;
+import org.firstinspires.ftc.teamcode.John.Hardware.Intake;
 import org.firstinspires.ftc.teamcode.John.Hardware.Flywheel;
 import org.firstinspires.ftc.teamcode.John.Hardware.Indexer;
 import org.firstinspires.ftc.teamcode.John.Util.CsvLog;
@@ -73,7 +74,7 @@ public class MechanismTest extends LinearOpMode {
      */
     public static double STEP_TIMEOUT_MS = 4000;
     /** GATE: right stick jogs the prong angle at up to this many degrees per second. */
-    public static double GATE_JOG_DEG_PER_S = 60;
+    public static double GATE_JOG_DEG_PER_S = 120;
     /** Read the four motor currents every this many loops (1 = every loop; each read is a hub round trip). */
     public static int AMPS_EVERY_LOOPS = 4;
 
@@ -319,7 +320,8 @@ public class MechanismTest extends LinearOpMode {
             packet.put("indexerDeg", indexer.degrees());
             dashboard.sendTelemetryPacket(packet);
 
-            log.row(clock.seconds(), intakes, ampsA, ampsB, intakeA.getVelocity(), intakeB.getVelocity(),
+            log.row(clock.seconds(), intakes, ampsA, ampsB, (Intake.A_ENCODER_REVERSED ? -1 : 1) * intakeA.getVelocity(),
+                    (Intake.B_ENCODER_REVERSED ? -1 : 1) * intakeB.getVelocity(),
                     flywheel.isOn() ? 1 : 0, flywheel.mode(),
                     flywheel.isOn() ? flywheel.targetRpm() : 0.0, flywheel.rpm(), flywheelTicks, flywheel.power(),
                     ampsFly, flywheel.voltage(), flywheel.trim(), indexer.stepCount(), indexer.targetDegrees(),

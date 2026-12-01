@@ -30,6 +30,13 @@ public class Intake {
      */
     public static boolean A_REVERSED = true;
     public static boolean B_REVERSED = false;
+    /**
+     * Flip an intake encoder's sign so + = pulling in. 2026-11-30 (Hardware Check r3033): intake A's
+     * encoder counted -9504 while pulling in; Mechanism Test r3036: intake B's read +2700 tps while
+     * pushing out. Both count against the motor's direction, so both are flipped.
+     */
+    public static boolean A_ENCODER_REVERSED = true;
+    public static boolean B_ENCODER_REVERSED = true;
     /** on(side) runs both intakes (as tested), not just the leading one. */
     public static boolean BOTH_TOGETHER = true;
     /** Time to keep running after the robot stops, so the last ball gets pulled in. */
@@ -95,12 +102,22 @@ public class Intake {
      * step 5e). With bulk reads (HubReads) this costs no extra hub call.
      */
     public double velocityA() {
-        return intakeA.getVelocity();
+        return (A_ENCODER_REVERSED ? -1 : 1) * intakeA.getVelocity();
     }
 
     /** Intake B's encoder speed, ticks per second (+ = pulling in; 0 without the encoder cable). */
     public double velocityB() {
-        return intakeB.getVelocity();
+        return (B_ENCODER_REVERSED ? -1 : 1) * intakeB.getVelocity();
+    }
+
+    /** Intake A's encoder count, + = pulled in (Hardware Check). */
+    public int positionA() {
+        return (A_ENCODER_REVERSED ? -1 : 1) * intakeA.getCurrentPosition();
+    }
+
+    /** Intake B's encoder count, + = pulled in (Hardware Check). */
+    public int positionB() {
+        return (B_ENCODER_REVERSED ? -1 : 1) * intakeB.getCurrentPosition();
     }
 
     /** Motor current, amps (each read is its own hub call: not part of the bulk read). */

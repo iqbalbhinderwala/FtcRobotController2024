@@ -58,15 +58,24 @@ public class Indexer {
     /** GATE: the v3 single prong (open / closed); STEPS: the v2 4-prong indexer (90 deg per ball). */
     public static Mode MODE = Mode.GATE;
     /**
-     * GATE: the prong's open angle from closed (vertical down). 75 to start (2026-11-29): enough for
-     * the balls to pass, less turning than the old 90 deg step. Find it with the Mechanism Test (right
-     * stick jogs the angle, B makes the current angle OPEN_DEG).
+     * GATE: the prong's open angle from closed (vertical down). 2026-11-30 (Mechanism Test r3030):
+     * the ball starts to roll past at 50 deg; 70 gives 20 deg of margin so a train clears quickly.
+     * Find it with the Mechanism Test (right stick jogs the angle, B makes the current angle OPEN_DEG).
      */
-    public static double OPEN_DEG = 75;
+    public static double OPEN_DEG = 70;
     public static double CLOSED_DEG = 0;
 
     /** Encoder counts per output revolution (REV Core Hex). */
     public static double TICKS_PER_REV = 288;
+    /**
+     * The hub's RUN_TO_POSITION gain (SDK default 10) and its "close enough" band in encoder counts
+     * (SDK default 5 = 6 deg). 2026-11-30 (r3030, r3032, single prong): a 75 deg close took 0.43 s
+     * (it slows down long before the target), and held targets wandered +-5-14 deg, the balls pushing
+     * the prong inside the band before the hub reacted. A stiffer gain and a 2-count band (2.5 deg)
+     * to start; tune live (Dashboard JohnIndexer), NaN / -1 keep the SDK's.
+     */
+    public static double POSITION_P = 20;
+    public static int TOLERANCE_TICKS = 2;
     public static double STEP_DEG = 90;
     public static double POWER = 1.0;
     public static boolean REVERSED = true;
@@ -130,6 +139,8 @@ public class Indexer {
     private double powerSent = Double.NaN;
     private boolean runToPosition = true;
     private double lastAmps = Double.NaN;
+    private double appliedP = Double.NaN;
+    private int appliedTolerance = Integer.MIN_VALUE;
 
     /**
      * The encoder was zeroed (closed) in this app session. The hub keeps counting between OpModes, so
@@ -225,6 +236,7 @@ public class Indexer {
 
     /** Reads the position, handles jams and drives toward the target. Call every loop. */
     public void update() {
+        applyGains();
         event = null;
         lastAmps = Double.NaN;   // only read this loop while a step is under way
         degrees = motor.getCurrentPosition() / TICKS_PER_REV * 360.0;
@@ -319,6 +331,18 @@ public class Indexer {
                 break;
             default:
                 break;
+        }
+    }
+
+    /** Sends POSITION_P / TOLERANCE_TICKS to the hub when they change (Dashboard tuning; one write each). */
+    private void applyGains() {
+        if (!Double.isNaN(POSITION_P) && POSITION_P != appliedP) {
+            motor.setPositionPIDFCoefficients(POSITION_P);
+            appliedP = POSITION_P;
+        }
+        if (TOLERANCE_TICKS >= 0 && TOLERANCE_TICKS != appliedTolerance) {
+            motor.setTargetPositionTolerance(TOLERANCE_TICKS);
+            appliedTolerance = TOLERANCE_TICKS;
         }
     }
 
