@@ -582,6 +582,10 @@ public class JohnAuto extends LinearOpMode {
         String startWarning = cameraWarning(initTimer.seconds(), initFrames, initFramesWithTags);
         if (startWarning != null) {
             logEvent("WARNING at START: " + startWarning);
+        } else if (!cameraSawTags) {
+            // Started before CAMERA_CHECK_S of INIT (r3081: no tag all Auto, nothing said at the start)
+            logEvent(String.format(Locale.US, "WARNING at START: the camera has seen no HIVE tag yet (%.1f s of INIT, "
+                    + "%d frames)", initTimer.seconds(), initFrames));
         }
         logEvent("variant: " + VARIANT);
         logEvent(String.format(Locale.US, "start: %s %s at %s (%s), delay %.0f s", settings.alliance(), settings.tile(),
@@ -633,8 +637,9 @@ public class JohnAuto extends LinearOpMode {
             follower.update();
             OdometryWatchdog.State state = watchdog.check(follower);
             frame = camera.poll();
-            if (frame != null && !frame.tags.isEmpty()) {
+            if (frame != null && !frame.tags.isEmpty() && !cameraSawTags) {
                 cameraSawTags = true;
+                logEvent("camera: first HIVE tag seen");
             }
             tracker.update(frame, follower);
             if (tracker.event() != null) {
@@ -661,6 +666,10 @@ public class JohnAuto extends LinearOpMode {
             }
             AutoSettings.saveUpAudience(blackboard, tracker.upAudience());
 
+            if (!cameraSawTags) {
+                // r3081: the camera saw nothing all Auto; volley 1 aimed by calculation, volley 2 skipped
+                telemetry.addLine("!!! CAMERA: NO TAG SEEN THIS RUN");
+            }
             telemetry.addData("Time", STEP_MODE ? "%.1f s autonomous (%.1f s with the Y waits)" : "%.1f s",
                     autoSeconds(), clock.seconds());
             telemetry.addData("Step", step);

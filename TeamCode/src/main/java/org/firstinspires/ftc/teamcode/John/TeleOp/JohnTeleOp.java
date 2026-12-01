@@ -592,6 +592,17 @@ public class JohnTeleOp extends LinearOpMode {
                                 : startFix.count() >= MIN_START_SAMPLES ? startFix.count() + " tag readings" : "no tag fix",
                         startUnknown ? "; START POSE UNKNOWN" : ""));
 
+        // Warn until the camera has seen a HIVE tag (r3081: an Auto with no tag at all, nothing on screen)
+        boolean cameraSawTags = initFramesWithTags > 0;
+        if (!cameraSawTags) {
+            log.row(0.0, shot, start.x(), start.y(), Math.toDegrees(start.heading()), null, null, null, null, null, null,
+                    null, null, null, null, tracker.upCellName(), watchdog.state(), null, null, null, null,
+                    shooter.flywheel().voltage(), null, null, null, intake.status(), null, null, null,
+                    null, null, null, null, null, null,
+                    String.format(Locale.US, "WARNING at START: the camera has seen no HIVE tag yet (%.1f s of INIT, "
+                            + "%d frames)", initTimer.seconds(), initFrames));
+        }
+
         while (opModeIsActive()) {
             hubs.clear();
             String event = null;
@@ -701,8 +712,12 @@ public class JohnTeleOp extends LinearOpMode {
             if (!tracker.still()) {
                 correctWindow.clear();   // samples are only good for where John stood
             }
+            if (frame != null && !frame.tags.isEmpty() && !cameraSawTags) {
+                cameraSawTags = true;
+                event = event == null ? "camera: first HIVE tag seen" : event + "; camera: first HIVE tag seen";
+            }
             if (tracker.event() != null) {
-                event = tracker.event();
+                event = event == null ? tracker.event() : event + "; " + tracker.event();
                 if (shot == Shot.MOVE || shot == Shot.AIM) {
                     // The other CELL is up: start the shot over for it (A is still held)
                     cancelShot("the " + tracker.upCellName() + " CELL is up");
@@ -1076,6 +1091,9 @@ public class JohnTeleOp extends LinearOpMode {
                     ZONE_TOLERANCE_IN, ZONE_TOLERANCE_DEG);
             if (startUnknown) {
                 telemetry.addLine("!!! START POSE UNKNOWN: hold Back on tags");
+            }
+            if (!cameraSawTags) {
+                telemetry.addLine("!!! CAMERA: NO TAG SEEN YET");
             }
             if (watchdog.lost()) {
                 telemetry.addLine("!!! NO ODOMETRY: IMU drive, A = vision shot");
