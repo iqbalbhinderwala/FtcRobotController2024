@@ -886,8 +886,10 @@ public class JohnAuto extends LinearOpMode {
                         logEvent(name + ": intake off");
                     }
                     shooter.startVolley(steps);
-                    logEvent(String.format(Locale.US, "%s: %d indexer steps at the %s CELL (tags at %.1f in)", name, steps,
-                            tracker.upCellName(), baseline[0]));
+                    // "volley N: gate at ..." (single prong) / "volley N: K indexer steps at ..." (STEPS, v2)
+                    logEvent(String.format(Locale.US, "%s: %s at the %s CELL (%s)", name,
+                            Indexer.MODE == Indexer.Mode.GATE ? "gate" : steps + " indexer steps", tracker.upCellName(),
+                            Double.isNaN(baseline[0]) ? "no tags" : String.format(Locale.US, "tags at %.1f in", baseline[0])));
                 })
                 .setExecute(() -> {
                     if (shooter.openSeconds() >= GATE_OPEN_S) {
