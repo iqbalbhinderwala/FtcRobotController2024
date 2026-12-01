@@ -27,17 +27,19 @@ import java.util.Locale;
 
 /**
  * Guided check of every device after a rebuild: one at a time, what should move and which way, with
- * the code's current settings (motor names, directions, REVERSED flags). Answer each step; the last
- * page lists what to change. Names are as the robot sees them: the SHOOTER side, INTAKE A on its
+ * the code's current settings (motor names, directions, REVERSED flags). No answers to give (2026-11-30:
+ * nobody pressed them; the readings in the log and what the team sees decide): RT runs the device,
+ * the screen shows what should happen, the reading, and what to change if it does not. Names are as the robot sees them: the SHOOTER side, INTAKE A on its
  * left, INTAKE B on its right, the CAMERA wall opposite the shooter; Pedro's front (+X) is the
  * intake B end, its left (+Y) the shooter side.
  *
  * gamepad1:
  *   right trigger (hold)  run the device of this step (released: it stops)
- *   A  looks right   B  wrong   X  skip      dpad left / right  previous / next step
+ *   dpad left / right     previous / next step
  * Drive motor steps: John on a stand, wheels off the floor. Pinpoint / IMU steps: on the floor.
  *
- * Logged to /sdcard/FIRST/john_v3_logs/r<run>_john_hardware_check_<time>.csv (one row per answer).
+ * Logged to /sdcard/FIRST/john_v3_logs/r<run>_john_hardware_check_<time>.csv: the step's reading each
+ * time RT is let go and when leaving the step.
  */
 @Config("JohnHardwareCheck")
 @TeleOp(name = "[John] Hardware Check", group = "JohnTest")
@@ -47,11 +49,8 @@ public class HardwareCheck extends LinearOpMode {
     public static double INTAKE_POWER = 0.5;
     public static double FLYWHEEL_POWER = 0.3;
 
-    private enum Answer { NONE, OK, WRONG, SKIPPED }
-
     private static final class Step {
         final String name, expect, ifWrong;
-        Answer answer = Answer.NONE;
 
         Step(String name, String expect, String ifWrong) {
             this.name = name;
@@ -88,7 +87,7 @@ public class HardwareCheck extends LinearOpMode {
         FallbackDrive imu = new FallbackDrive(hardwareMap);
         HiveCamera camera = new HiveCamera(hardwareMap);
         Follower follower = Constants.create(hardwareMap);
-        CsvLog log = new CsvLog("john_hardware_check", "t_s,step,answer,reading");
+        CsvLog log = new CsvLog("john_hardware_check", "t_s,step,reading");
 
         List<Step> steps = new ArrayList<>();
         steps.add(new Step("Setup", "John on a stand, wheels off the floor, for the 4 wheel steps. A to start.", ""));
@@ -129,7 +128,7 @@ public class HardwareCheck extends LinearOpMode {
 
         while (opModeInInit()) {
             telemetry.addLine("Guided hardware check: " + steps.size() + " steps.");
-            telemetry.addLine("RT runs the device; A right, B wrong, X skip.");
+            telemetry.addLine("RT runs the device; dpad < > previous / next step.");
             telemetry.addLine("Wheels first: John on a stand.");
             telemetry.update();
         }
@@ -145,30 +144,10 @@ public class HardwareCheck extends LinearOpMode {
         double peakRpm = 0;   // the flywheel's highest speed in its step (it coasts down after RT is let go)
 
         while (opModeIsActive()) {
-            if (at >= steps.size()) {
-                // Summary (after the last answer); dpad left goes back to the last step
-                for (DcMotorEx m : drive) m.setPower(0);
-                intake.off();
-                flywheel.setManualPower(0.0);
-                flywheel.update();
-                telemetry.addLine(">>> SUMMARY (dpad left: back)");
-                int ok = 0;
-                for (Step s : steps) if (s.answer == Answer.OK) ok++;
-                telemetry.addLine(ok + " of " + steps.size() + " right");
-                for (Step s : steps) {
-                    if (s.answer == Answer.WRONG) {
-                        telemetry.addLine("WRONG " + s.name + ": " + s.ifWrong);
-                    } else if (s.answer != Answer.OK) {
-                        telemetry.addLine("not checked: " + s.name);
-                    }
-                }
-                telemetry.update();
-                if (gamepad1.dpadLeftWasPressed()) at = steps.size() - 1;
-                continue;
-            }
             Step step = steps.get(at);
             boolean rt = gamepad1.right_trigger > 0.5;
             boolean rtPressed = rt && !triggerWas;
+            boolean rtReleased = !rt && triggerWas;
             triggerWas = rt;
             if (at != lastAt) {
                 // Entering a step: references for "what moved"
@@ -244,26 +223,20 @@ public class HardwareCheck extends LinearOpMode {
             }
             flywheel.update();
 
-            // Answers and navigation
-            Answer given = gamepad1.aWasPressed() ? Answer.OK : gamepad1.bWasPressed() ? Answer.WRONG
-                    : gamepad1.xWasPressed() ? Answer.SKIPPED : Answer.NONE;
-            if (given != Answer.NONE) {
-                step.answer = given;
-                log.row(clock.seconds(), step.name, given, reading);
+            // Navigation; the reading goes to the log when RT is let go and when leaving the step
+            boolean next = gamepad1.dpadRightWasPressed(), back = gamepad1.dpadLeftWasPressed();
+            if ((rtReleased || next || back) && !reading.isEmpty()) {
+                log.row(clock.seconds(), step.name, reading);
                 log.flush();
-                at = Math.min(steps.size(), at + 1);
             }
-            if (gamepad1.dpadRightWasPressed()) at = Math.min(steps.size(), at + 1);
-            if (gamepad1.dpadLeftWasPressed()) at = Math.max(0, at - 1);
+            if (next) at = Math.min(steps.size() - 1, at + 1);
+            if (back) at = Math.max(0, at - 1);
 
-            if (at >= steps.size()) {
-                continue;   // the summary shows from the next loop
-            }
-            telemetry.addLine(String.format(Locale.US, ">>> %d/%d %s%s", at + 1, steps.size(), step.name,
-                    step.answer == Answer.NONE ? "" : " [" + step.answer + "]"));
+            telemetry.addLine(String.format(Locale.US, ">>> %d/%d %s", at + 1, steps.size(), step.name));
             telemetry.addLine(step.expect);
             if (!reading.isEmpty()) telemetry.addLine(reading);
-            telemetry.addLine("RT run | A right | B wrong | X skip | dpad < >");
+            telemetry.addLine("If not: " + step.ifWrong);
+            telemetry.addLine("RT run | dpad < >");
             telemetry.update();
         }
         for (DcMotorEx m : drive) m.setPower(0);
