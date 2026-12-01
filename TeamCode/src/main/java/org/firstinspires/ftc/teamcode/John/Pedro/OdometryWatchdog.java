@@ -349,12 +349,16 @@ public class OdometryWatchdog {
     }
 
     /**
-     * Closes the event log, if any event happened, after writing the exposure rows: the time spent
-     * in each speed / turn-rate band and the pauses that started in it. Call when the OpMode ends.
+     * Writes the exposure rows (the time spent in each speed / turn-rate band and the pauses that started
+     * in it) and closes the log. Call when the OpMode ends. A run without any event gets the file too
+     * (2026-11-30: Auto r3078 had none, so its exposure rows were lost); a stop during INIT does not.
      */
     public void close() {
         if (log == null) {
-            return;
+            if (Double.isNaN(lastCheckS)) {
+                return;   // never ran (stopped in INIT)
+            }
+            log = new CsvLog(logName, LOG_HEADER);
         }
         double now = clock.seconds();
         for (int i = 0; i < SPEED_BANDS_IPS.length; i++) {
