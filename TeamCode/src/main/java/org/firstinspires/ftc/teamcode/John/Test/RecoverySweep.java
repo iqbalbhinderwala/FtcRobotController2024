@@ -1,0 +1,343 @@
+package org.firstinspires.ftc.teamcode.John.Test;
+
+import com.acmerobotics.dashboard.FtcDashboard;
+import com.acmerobotics.dashboard.config.Config;
+import com.acmerobotics.dashboard.telemetry.MultipleTelemetry;
+import com.acmerobotics.dashboard.telemetry.TelemetryPacket;
+import com.qualcomm.robotcore.eventloop.opmode.LinearOpMode;
+import com.qualcomm.robotcore.eventloop.opmode.TeleOp;
+import com.qualcomm.robotcore.util.ElapsedTime;
+
+import org.firstinspires.ftc.teamcode.John.Hardware.Flywheel;
+import org.firstinspires.ftc.teamcode.John.Util.CsvLog;
+import org.firstinspires.ftc.teamcode.John.Util.HubReads;
+
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+
+/**
+ * Recovery Sweep (John v3 plan, Step 8; no balls, the robot does not drive): how fast each way of
+ * recovering after a ball gets the flywheel back, measured on the robot without tuning by hand.
+ *
+ * Each trial: the flywheel holds the target (normal control, the loop slowed to SIM_LOOP_MS like Auto or
+ * TeleOp), then a short reverse-power pulse pulls it DROP_RPM below, like a ball (a ball drops it
+ * 430-560 RPM within ~50 ms), and the candidate recovers while every reading is logged.
+ *
+ * The pulse tunes itself: the speed reading lags 40-50 ms, so stopping the pulse when the reading shows
+ * DROP_RPM would overshoot. The pulse stops earlier, by an amount learned per target: after every pulse
+ * the real drop (target - bottom) moves that stopping point by PULSE_LEARN x the error. CAL_PULSES
+ * practice pulses ("cal" rows, not in the averages) come first at each target; it keeps learning during
+ * the sweep (the battery drains). Trials whose drop is off by more than DROP_TOL_RPM are logged
+ * (drop_ok = 0) but left out of the averages. Per trial:
+ * the bottom, the time from the bottom back within BACK_RPM, the overshoot, and the speed 125 and 200 ms
+ * after the bottom (the next ball comes 175-350 ms after the last: 4-ball trains need ~125 ms).
+ *
+ * Candidates (CANDIDATES, ';'-separated): "hub P<p>" = the hub's speed control with velocity P = p (the
+ * hub runs it at ~1 kHz, no loop or reading delay); "full m<margin>" = Flywheel.RECOVERY FULL with
+ * CUT_MARGIN_RPM = margin; "partial <extra>" = RECOVERY PARTIAL with PARTIAL_EXTRA_POWER = extra. Every
+ * candidate runs REPEATS times for each target (TARGETS) and loop time (SIM_LOOPS_MS); the order is
+ * interleaved so a battery that drains affects all alike. The Flywheel settings are put back at the end.
+ *
+ * Logs: r<run>_john_recovery_<time>.csv (every loop) and r<run>_john_recovery_results_<time>.csv (one
+ * row per trial). The Driver Station shows the averages per candidate as it goes.
+ *
+ * gamepad1: A start / pause, B stop (flywheel off). Empty the robot of balls first; keep hands clear.
+ */
+@Config("JohnRecoverySweep")
+@TeleOp(name = "[John] Recovery Sweep", group = "JohnTest")
+public class RecoverySweep extends LinearOpMode {
+
+    public static String TARGETS = "2300,2800";
+    public static String CANDIDATES = "hub P10;hub P20;hub P30;hub P45;hub P60;full m0;full m50;full m100;partial 0.25;partial 0.45";
+    public static String SIM_LOOPS_MS = "15,27";
+    public static int REPEATS = 5;
+    /** Spin up and hold this long before the first trial at a target, and between trials. */
+    public static double SPINUP_MS = 3000;
+    public static double SETTLE_MS = 1200;
+    /** The simulated ball: reverse power until this far below the target (or PULSE_MAX_MS). */
+    public static double DROP_RPM = 500;
+    public static double DROP_TOL_RPM = 60;
+    /** Practice pulses at each target before its trials, and how much of each drop error to correct. */
+    public static int CAL_PULSES = 5;
+    public static double PULSE_LEARN = 0.8;
+    public static double PULSE_POWER = -0.6;
+    public static double PULSE_MAX_MS = 150;
+    /** Watch the recovery this long after the pulse. */
+    public static double OBSERVE_MS = 900;
+    /** "Back" = within this of the target. */
+    public static double BACK_RPM = 50;
+
+    private enum Phase { IDLE, SETTLE, PULSE, OBSERVE }
+
+    private static final String LOG_HEADER = "t_s,trial,candidate,target,sim_loop_ms,phase,rpm,mode,power,gain_rpm_s,cut_rpm,voltage";
+    private static final String RESULT_HEADER = "trial,candidate,target,sim_loop_ms,repeat,voltage,bottom_rpm,drop_rpm,"
+            + "bottom_ms_after_release,back_ms,overshoot_rpm,rpm_at_125ms,rpm_at_200ms,trim,pulse_stop_below,drop_ok";
+
+    private static final class Trial {
+        final String candidate;
+        final double target, loopMs;
+        final int repeat;
+
+        Trial(String candidate, double target, double loopMs, int repeat) {
+            this.candidate = candidate;
+            this.target = target;
+            this.loopMs = loopMs;
+            this.repeat = repeat;
+        }
+    }
+
+    /** Running averages per candidate x target x loop, for the screen. */
+    private static final class Stats {
+        int n, backN, rejected;
+        double backMs, overshoot, at125, at200;
+    }
+
+    @Override
+    public void runOpMode() {
+        telemetry = new MultipleTelemetry(telemetry, FtcDashboard.getInstance().getTelemetry());
+        HubReads hubs = new HubReads(hardwareMap);
+        Flywheel flywheel = new Flywheel(hardwareMap);
+
+        // The trial list, interleaved: repeat, then target, then loop, then candidate
+        List<Trial> trials = new ArrayList<>();
+        String[] cands = CANDIDATES.split(";");
+        for (String t : TARGETS.split(",")) {
+            for (int k = 1; k <= CAL_PULSES; k++) {
+                trials.add(new Trial("cal", Double.parseDouble(t.trim()), Double.parseDouble(SIM_LOOPS_MS.split(",")[0].trim()), k));
+            }
+        }
+        for (int r = 1; r <= REPEATS; r++) {
+            for (String t : TARGETS.split(",")) {
+                for (String l : SIM_LOOPS_MS.split(",")) {
+                    for (String c : cands) {
+                        trials.add(new Trial(c.trim(), Double.parseDouble(t.trim()), Double.parseDouble(l.trim()), r));
+                    }
+                }
+            }
+        }
+        int plannedTrials = trials.size();
+        // Keep the settings to put back
+        Flywheel.Recovery savedRecovery = Flywheel.RECOVERY;
+        double savedP = Flywheel.P, savedMargin = Flywheel.CUT_MARGIN_RPM, savedExtra = Flywheel.PARTIAL_EXTRA_POWER;
+
+        telemetry.addLine("Recovery Sweep: " + trials.size() + " trials, about "
+                + Math.round(trials.size() * (SETTLE_MS + OBSERVE_MS + 300) / 60000.0) + " min. No balls in the robot.");
+        telemetry.addLine("A start / pause, B stop.");
+        telemetry.update();
+        waitForStart();
+        gamepad1.resetEdgeDetection();
+
+        CsvLog log = new CsvLog("john_recovery", LOG_HEADER);
+        CsvLog results = new CsvLog("john_recovery_results", RESULT_HEADER);
+        Map<String, Stats> stats = new LinkedHashMap<>();
+        Map<Double, Double> stopBelow = new LinkedHashMap<>();   // per target: stop the pulse this far below
+        ElapsedTime clock = new ElapsedTime();
+        ElapsedTime phaseTimer = new ElapsedTime();
+        ElapsedTime controlTimer = new ElapsedTime();
+        Phase phase = Phase.IDLE;
+        boolean running = false;
+        int at = 0;
+        double lastTarget = Double.NaN;
+        // Per trial
+        double releaseMs = 0, bottomRpm = 0, bottomMs = 0, peakAfterBottom = 0, backMs = -1, at125 = Double.NaN,
+                at200 = Double.NaN;
+
+        while (opModeIsActive() && at < trials.size()) {
+            hubs.clear();
+            if (gamepad1.aWasPressed()) {
+                running = !running;
+            }
+            if (gamepad1.bWasPressed()) {
+                break;
+            }
+            Trial tr = trials.get(at);
+            double nowMs = phaseTimer.milliseconds();
+            double rpm = flywheel.readRpm();
+
+            if (!running && phase == Phase.IDLE) {
+                flywheel.setOn(false);
+                flywheel.update();
+                telemetry.addLine(String.format(Locale.US, "Paused at trial %d / %d. A: go.", at + 1, trials.size()));
+                showStats(stats);
+                telemetry.update();
+                continue;
+            }
+            if (phase == Phase.IDLE) {
+                apply(tr);
+                flywheel.setTargetRpm(tr.target);
+                flywheel.setOn(true);
+                phase = Phase.SETTLE;
+                phaseTimer.reset();
+                nowMs = 0;
+            }
+
+            // The candidate's control, at the simulated loop time
+            boolean control = controlTimer.milliseconds() >= tr.loopMs;
+            if (phase == Phase.PULSE) {
+                flywheel.setManualPower(PULSE_POWER);
+                flywheel.update();
+                double stop = stopBelow.computeIfAbsent(tr.target, k -> DROP_RPM * 0.6);
+                if (rpm <= tr.target - stop || nowMs >= PULSE_MAX_MS) {
+                    flywheel.setManualPower(null);
+                    phase = Phase.OBSERVE;
+                    phaseTimer.reset();
+                    releaseMs = 0;
+                    bottomRpm = rpm;
+                    bottomMs = 0;
+                    peakAfterBottom = rpm;
+                    backMs = -1;
+                    at125 = Double.NaN;
+                    at200 = Double.NaN;
+                    controlTimer.reset();
+                    flywheel.update();
+                }
+            } else if (control) {
+                controlTimer.reset();
+                flywheel.update();
+            }
+
+            if (phase == Phase.SETTLE) {
+                double hold = Double.isNaN(lastTarget) || lastTarget != tr.target ? SPINUP_MS : SETTLE_MS;
+                if (nowMs >= hold && flywheel.atSpeed()) {
+                    lastTarget = tr.target;
+                    phase = Phase.PULSE;
+                    phaseTimer.reset();
+                }
+            } else if (phase == Phase.OBSERVE) {
+                if (rpm < bottomRpm) {
+                    bottomRpm = rpm;
+                    bottomMs = nowMs;
+                    peakAfterBottom = rpm;
+                    backMs = -1;
+                    at125 = Double.NaN;
+                    at200 = Double.NaN;
+                }
+                peakAfterBottom = Math.max(peakAfterBottom, rpm);
+                if (backMs < 0 && rpm >= tr.target - BACK_RPM) {
+                    backMs = nowMs - bottomMs;
+                }
+                if (Double.isNaN(at125) && nowMs - bottomMs >= 125) {
+                    at125 = rpm;
+                }
+                if (Double.isNaN(at200) && nowMs - bottomMs >= 200) {
+                    at200 = rpm;
+                }
+                if (nowMs >= OBSERVE_MS) {
+                    double overshoot = peakAfterBottom - tr.target;
+                    double drop = tr.target - bottomRpm;
+                    boolean dropOk = Math.abs(drop - DROP_RPM) <= DROP_TOL_RPM;
+                    double stopUsed = stopBelow.get(tr.target);
+                    // Learn: a drop too deep -> stop the pulse earlier next time (and the other way)
+                    stopBelow.put(tr.target, Math.max(50.0, Math.min(DROP_RPM, stopUsed + PULSE_LEARN * (DROP_RPM - drop))));
+                    results.row(at + 1, tr.candidate, tr.target, tr.loopMs, tr.repeat, flywheel.voltage(), bottomRpm,
+                            drop, bottomMs - releaseMs, backMs < 0 ? null : backMs, overshoot, at125, at200,
+                            flywheel.trim(), stopUsed, dropOk ? 1 : 0);
+                    results.flush();
+                    String key = String.format(Locale.US, "%-12s %4.0f %2.0f ms", tr.candidate, tr.target, tr.loopMs);
+                    Stats st = stats.computeIfAbsent(key, k -> new Stats());
+                    if (!dropOk || tr.candidate.equals("cal")) {
+                        st.rejected++;
+                        // An off-size drop is tried again at the end (at most a third more trials in all)
+                        if (!dropOk && !tr.candidate.equals("cal") && trials.size() < plannedTrials * 4 / 3) {
+                            trials.add(tr);
+                        }
+                        at++;
+                        phase = Phase.IDLE;
+                        if (at < trials.size() && !trials.get(at).candidate.equals(tr.candidate)) {
+                            restore(savedRecovery, savedP, savedMargin, savedExtra);
+                        }
+                        continue;
+                    }
+                    st.n++;
+                    if (backMs >= 0) {
+                        st.backN++;
+                        st.backMs += backMs;
+                    }
+                    st.overshoot += overshoot;
+                    st.at125 += at125 - tr.target;
+                    st.at200 += at200 - tr.target;
+                    at++;
+                    phase = Phase.IDLE;
+                    if (at < trials.size() && !trials.get(at).candidate.equals(tr.candidate)) {
+                        restore(savedRecovery, savedP, savedMargin, savedExtra);
+                    }
+                }
+            }
+
+            log.row(clock.seconds(), at + 1, tr.candidate, tr.target, tr.loopMs, phase, rpm, flywheel.mode(),
+                    flywheel.power(), flywheel.gainRpmPerS(), flywheel.predictedCut(), flywheel.voltage());
+
+            TelemetryPacket packet = new TelemetryPacket();
+            packet.put("rpm", rpm);
+            packet.put("target", tr.target);
+            FtcDashboard.getInstance().sendTelemetryPacket(packet);
+            if (clock.milliseconds() % 200 < 20) {
+                telemetry.addLine(String.format(Locale.US, "Trial %d / %d: %s at %.0f, loop %.0f ms (%s)", at + 1,
+                        trials.size(), tr.candidate, tr.target, tr.loopMs, phase));
+                telemetry.addLine(String.format(Locale.US, "%.0f RPM, %s, %.1f V; pulse stops %.0f below", rpm,
+                        flywheel.mode(), flywheel.voltage(), stopBelow.getOrDefault(tr.target, DROP_RPM * 0.6)));
+                showStats(stats);
+                telemetry.update();
+            }
+        }
+        flywheel.setManualPower(null);
+        flywheel.stop();
+        restore(savedRecovery, savedP, savedMargin, savedExtra);
+        log.close();
+        results.close();
+        while (opModeIsActive()) {
+            telemetry.addLine("Done: " + at + " trials. Results: " + results.fileName());
+            showStats(stats);
+            telemetry.update();
+        }
+    }
+
+    /** Sets the Flywheel statics for this candidate. */
+    private static void apply(Trial tr) {
+        String[] w = tr.candidate.split("\\s+");
+        Flywheel.RECOVERY = Flywheel.Recovery.HUB;
+        switch (w[0]) {
+            case "hub":
+                Flywheel.P = Double.parseDouble(w[1].substring(1));
+                break;
+            case "full":
+                Flywheel.RECOVERY = Flywheel.Recovery.FULL;
+                Flywheel.CUT_MARGIN_RPM = Double.parseDouble(w[1].substring(1));
+                break;
+            case "partial":
+                Flywheel.RECOVERY = Flywheel.Recovery.PARTIAL;
+                Flywheel.PARTIAL_EXTRA_POWER = Double.parseDouble(w[1]);
+                break;
+            default:
+                break;
+        }
+    }
+
+    private static void restore(Flywheel.Recovery recovery, double p, double margin, double extra) {
+        Flywheel.RECOVERY = recovery;
+        Flywheel.P = p;
+        Flywheel.CUT_MARGIN_RPM = margin;
+        Flywheel.PARTIAL_EXTRA_POWER = extra;
+    }
+
+    private void showStats(Map<String, Stats> stats) {
+        telemetry.addLine("candidate  target loop: back ms | overshoot | at 125 / 200 ms");
+        for (Map.Entry<String, Stats> e : stats.entrySet()) {
+            Stats s = e.getValue();
+            if (e.getKey().startsWith("cal")) {
+                telemetry.addLine(String.format(Locale.US, "%s: %d practice pulses", e.getKey(), s.rejected));
+                continue;
+            }
+            if (s.n == 0) {
+                telemetry.addLine(e.getKey() + ": " + s.rejected + " drops off size, none kept yet");
+                continue;
+            }
+            telemetry.addLine(String.format(Locale.US, "%s: %s | %+.0f | %+.0f / %+.0f%s", e.getKey(),
+                    s.backN > 0 ? String.format(Locale.US, "%.0f", s.backMs / s.backN) : "-", s.overshoot / s.n,
+                    s.at125 / s.n, s.at200 / s.n, s.rejected > 0 ? " (" + s.rejected + " off-size)" : ""));
+        }
+    }
+}
