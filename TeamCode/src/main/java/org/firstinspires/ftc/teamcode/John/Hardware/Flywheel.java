@@ -135,18 +135,28 @@ public class Flywheel {
     public static boolean FF_MODEL = true;
     public static double FF_A = 2.621;
     public static double FF_B = 1.034;
-    public static double FF_SCALE = 0.975;
-    /** Holding trim on F (see the class comment). */
+    /**
+     * 0.975 (11-29, r3003) left the v3 build ~1.2% short: the trim settled at 1.00-1.02 from 2300 to 3300
+     * (Mechanism Test r3036, 2026-11-30). The trim starts at 1.00 in every OpMode, so the first volley held
+     * ~50 RPM low and Auto r3078 waited 2.4 s for it. 0.985 = 0.975 x the average trim, a hair under.
+     */
+    public static double FF_SCALE = 0.985;
     /** Open-loop because the encoder read 0: back to velocity control once it reads more than this. */
     public static double ENCODER_BACK_RPM = 200;
+    /** Holding trim on F (see the class comment). */
     public static boolean TRIM = true;
     /**
      * Trim change per second per fractional speed error. 1.5: a few % error fades in under a second.
      * 0.5 was too slow (Auto r1083: after the last ball the flywheel sat 70-115 RPM fast for 5 s).
      */
     public static double TRIM_GAIN = 1.5;
-    /** Frozen while more than this below the target (a ball dip) and TRIM_HOLDOFF_MS after it / a boost. */
-    public static double TRIM_FREEZE_BELOW_RPM = 60;
+    /**
+     * Frozen while more than this below the target (a ball dip) and TRIM_HOLDOFF_MS after it / a boost.
+     * 100 (was 60): the speed reads in ~43 RPM steps, so a flywheel holding ~50 low read 2229 / 2271 at
+     * 2300; each 2229 (71 low) counted as a dip and restarted the hold-off, and the trim stayed at 1.00 for
+     * 8.5 s (r3036). A ball's dip is 400+ RPM, still well past 100.
+     */
+    public static double TRIM_FREEZE_BELOW_RPM = 100;
     /**
      * ... but only for this long: a ball's dip recovers in about 0.2-0.5 s. Below for longer is not a
      * dip but a flywheel that holds too slow (F too low), and the trim corrects it. Without this limit
