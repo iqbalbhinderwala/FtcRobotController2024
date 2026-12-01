@@ -80,6 +80,34 @@ public class Flywheel {
      * 57 ms), 400 87-100%, 300 32-64%. Revisit after the match loops get bulk reads (likely 400).
      */
     public static double BOOST_EXIT_RPM = 500;
+    /**
+     * Spin-up boost ends by prediction instead of the fixed BOOST_EXIT_RPM (v3 plan, Step 8): the
+     * flywheel keeps gaining for the reading delay plus one loop after the cut, so cut that much early:
+     * gain rate (measured) x (READING_DELAY_MS + loop time (measured)) + CUT_MARGIN_RPM. No calibration
+     * per loop speed. Off until the Recovery Sweep checks it.
+     */
+    public static boolean BOOST_ADAPTIVE = false;
+
+    /**
+     * After a ball (v3 plan, Steps 6-8): the next ball comes 175-350 ms later, but the hub's speed
+     * control needs ~0.5 s to recover (730-930 RPM/s). HUB = as today (the hub alone). FULL = full
+     * power, cut by prediction (as above). PARTIAL = the predicted steady power + PARTIAL_EXTRA_POWER,
+     * cut by prediction. Hub-only alternatives are tested by raising P instead (Recovery Sweep).
+     */
+    public enum Recovery { HUB, FULL, PARTIAL }
+    public static Recovery RECOVERY = Recovery.HUB;
+    /** A ball's drop: more than this below the target, having been at speed (TOLERANCE_RPM) just before. */
+    public static double DROP_ENTER_RPM = 150;
+    /** ... within this long before (a drop is sudden; a slow sag or a new target is not a ball). */
+    public static double DROP_WINDOW_MS = 300;
+    /** PARTIAL: the extra power over the predicted steady power. */
+    public static double PARTIAL_EXTRA_POWER = 0.35;
+    /** The hub's speed reading lags about this much (it steps every 40-50 ms). */
+    public static double READING_DELAY_MS = 45;
+    /** The predicted cut leaves this much below the target after the run-on. */
+    public static double CUT_MARGIN_RPM = 50;
+    /** The predicted cut is never closer to the target than this. */
+    public static double CUT_MIN_RPM = 0;
     /** Battery voltage the open-loop power and F are given for. */
     public static double NOMINAL_VOLTAGE = 12.0;
     /**
@@ -185,6 +213,15 @@ public class Flywheel {
     private boolean on;
     private double targetRpm = DEFAULT_TARGET_RPM;
     private boolean boosting;
+    private boolean dropRecovery;      // the boost under way recovers a ball's drop
+    private boolean dropArmed;         // at speed since the last drop recovery: the next drop may start one
+    private final ElapsedTime sinceAtSpeed = new ElapsedTime();
+    private final ElapsedTime loopTimer = new ElapsedTime();
+    private double loopMs = 20.0;      // average time between update() calls
+    private double lastReadRpm = Double.NaN;
+    private double lastReadMs;
+    private double gainRpmPerS;        // speed change between the last two distinct readings
+    private final ElapsedTime readClock = new ElapsedTime();
     private boolean encoderMissing;
     private double rpm;
     private double power;
@@ -259,6 +296,11 @@ public class Flywheel {
     public void update() {
         event = null;
         lastAmps = Double.NaN;   // only read this loop if the stall guard needs it
+        double sinceLast = loopTimer.milliseconds();
+        loopTimer.reset();
+        if (sinceLast < 200) {
+            loopMs += 0.1 * (sinceLast - loopMs);
+        }
         if (HubReads.resets() != hubResetsSeen) {
             // The Expansion Hub lost power and came back with its motor in the defaults: send it all again
             hubResetsSeen = HubReads.resets();
@@ -302,17 +344,42 @@ public class Flywheel {
             }
         }
 
-        // Boost far below the target, velocity control near it (hysteresis)
+        // Boost far below the target, velocity control near it (hysteresis); and, with RECOVERY, after a ball
         double below = targetRpm - rpm;
+        if (Math.abs(below) <= TOLERANCE_RPM) {
+            sinceAtSpeed.reset();
+            dropArmed = true;
+        }
+        boolean drop = RECOVERY != Recovery.HUB && dropArmed && below > DROP_ENTER_RPM
+                && sinceAtSpeed.milliseconds() <= DROP_WINDOW_MS;
         boolean wasBoosting = boosting;
-        boosting = closedLoop && on && BOOST && (boosting ? below > BOOST_EXIT_RPM : below > BOOST_ENTER_RPM);
+        boolean wasDrop = dropRecovery;
+        if (!boosting) {
+            boosting = closedLoop && on && BOOST && (below > BOOST_ENTER_RPM || drop);
+            dropRecovery = boosting && drop;
+            if (dropRecovery) {
+                dropArmed = false;
+            }
+        } else {
+            double exit = dropRecovery ? predictedCut()
+                    : BOOST_ADAPTIVE ? Math.min(predictedCut(), BOOST_ENTER_RPM - 50) : BOOST_EXIT_RPM;
+            boosting = closedLoop && on && BOOST && below > exit;
+        }
+        if (!boosting) {
+            dropRecovery = false;
+        }
         if (boosting != wasBoosting) {
-            event = boosting ? "flywheel boost" : "flywheel velocity control";
+            // The classic boost keeps its plain wording (the replay pages filter it as noise)
+            event = boosting ? (dropRecovery ? "flywheel ball-drop recovery (" + RECOVERY + ")" : "flywheel boost")
+                    : !(wasDrop || BOOST_ADAPTIVE) ? "flywheel velocity control"
+                    : String.format(java.util.Locale.US, "flywheel velocity control (cut %.0f below at %.0f RPM/s, loop %.0f ms)",
+                    below, gainRpmPerS, loopMs);
         }
 
         if (closedLoop && boosting) {
             setMode(DcMotor.RunMode.RUN_WITHOUT_ENCODER);
-            power = BOOST_POWER;
+            power = dropRecovery && RECOVERY == Recovery.PARTIAL
+                    ? Math.min(BOOST_POWER, predictedPower() + PARTIAL_EXTRA_POWER) : BOOST_POWER;
             sendPower(power);
         } else if (closedLoop) {
             double f = effectiveF();
@@ -340,6 +407,15 @@ public class Flywheel {
         }
 
         rpm = motor.getVelocity() / ticksPerRev() * 60.0;
+        double nowMs = readClock.milliseconds();
+        if (Double.isNaN(lastReadRpm)) {
+            lastReadRpm = rpm;
+            lastReadMs = nowMs;
+        } else if (rpm != lastReadRpm && nowMs - lastReadMs > 5) {
+            gainRpmPerS = (rpm - lastReadRpm) / (nowMs - lastReadMs) * 1000.0;
+            lastReadRpm = rpm;
+            lastReadMs = nowMs;
+        }
         updateTrim(closedLoop);
         // Not turning while drawing stall current (the current is read only while it is that slow)
         boolean slow = STALL_GUARD && on && power > 0.2 && Math.abs(rpm) < STALL_RPM;
@@ -548,9 +624,35 @@ public class Flywheel {
         return lastAmps;
     }
 
-    /** "boost", "encoder" or "open-loop". */
+    /** "boost", "drop" (ball-drop recovery), "encoder" or "open-loop". */
     public String mode() {
-        return closedLoop() ? (boosting ? "boost" : "encoder") : "open-loop";
+        return closedLoop() ? (boosting ? (dropRecovery ? "drop" : "boost") : "encoder") : "open-loop";
+    }
+
+    /**
+     * How far below the target to cut the boost: what the flywheel still gains before the code sees
+     * the cut take effect (the speed reading's delay plus one loop), at the measured gain rate.
+     */
+    public double predictedCut() {
+        double runOn = Math.max(0.0, gainRpmPerS) * (READING_DELAY_MS + loopMs) / 1000.0;
+        return Math.max(CUT_MIN_RPM, runOn + CUT_MARGIN_RPM);
+    }
+
+    /** The open-loop power that holds the target at this battery voltage (the F model). */
+    public double predictedPower() {
+        double volts = FF_A * targetRpm / 1000.0 + FF_B;
+        double battery = voltage > 1.0 ? voltage : NOMINAL_VOLTAGE;
+        return Math.max(0.0, Math.min(1.0, FF_SCALE * volts / battery * (TRIM ? trim : 1.0)));
+    }
+
+    /** Speed change between the last two distinct readings, RPM per second. */
+    public double gainRpmPerS() {
+        return gainRpmPerS;
+    }
+
+    /** Average time between update() calls, ms. */
+    public double loopMs() {
+        return loopMs;
     }
 
     /** What changed in the last update() (boost on/off, encoder fallback), or null. */
