@@ -1,5 +1,6 @@
 package org.firstinspires.ftc.teamcode.John.Hardware;
 
+import org.firstinspires.ftc.teamcode.John.Util.HubReads;
 import com.acmerobotics.dashboard.config.Config;
 import com.qualcomm.robotcore.hardware.DcMotor;
 import com.qualcomm.robotcore.hardware.DcMotorEx;
@@ -136,6 +137,8 @@ public class Flywheel {
     public static double FF_B = 1.034;
     public static double FF_SCALE = 0.975;
     /** Holding trim on F (see the class comment). */
+    /** Open-loop because the encoder read 0: back to velocity control once it reads more than this. */
+    public static double ENCODER_BACK_RPM = 200;
     public static boolean TRIM = true;
     /**
      * Trim change per second per fractional speed error. 1.5: a few % error fades in under a second.
@@ -196,6 +199,9 @@ public class Flywheel {
     private final ElapsedTime sinceDisturbed = new ElapsedTime();
     private final ElapsedTime trimTimer = new ElapsedTime();
 
+    private int hubResetsSeen = HubReads.resets();
+    private boolean brakeWhenOff;
+
     public Flywheel(HardwareMap hardwareMap) {
         this.hardwareMap = hardwareMap;
         motor = hardwareMap.get(DcMotorEx.class, "shooter");
@@ -235,6 +241,7 @@ public class Flywheel {
 
     /** Brake (true) or coast (false) when the power is zero; braking stops it quickly between trials. */
     public void setBrakeWhenOff(boolean brake) {
+        brakeWhenOff = brake;
         motor.setZeroPowerBehavior(brake ? DcMotor.ZeroPowerBehavior.BRAKE : DcMotor.ZeroPowerBehavior.FLOAT);
     }
 
@@ -242,6 +249,17 @@ public class Flywheel {
     public void update() {
         event = null;
         lastAmps = Double.NaN;   // only read this loop if the stall guard needs it
+        if (HubReads.resets() != hubResetsSeen) {
+            // The Expansion Hub lost power and came back with its motor in the defaults: send it all again
+            hubResetsSeen = HubReads.resets();
+            modeSet = null;
+            appliedPidf = null;
+            powerSent = Double.NaN;
+            velocitySent = Double.NaN;
+            motor.setZeroPowerBehavior(brakeWhenOff ? DcMotor.ZeroPowerBehavior.BRAKE : DcMotor.ZeroPowerBehavior.FLOAT);
+            encoderMissing = false;
+            event = "flywheel: Expansion Hub reset, settings sent again";
+        }
         if (voltageTimer.seconds() > 0.25) {
             voltage = batteryVoltage(voltage);
             voltageTimer.reset();
@@ -336,6 +354,11 @@ public class Flywheel {
             }
         } else {
             stallTimer.reset();
+        }
+        // The encoder reads again (it read 0 during a power loss of the hub, r3074): back to velocity control
+        if (encoderMissing && ENCODER_FALLBACK && Math.abs(rpm) > ENCODER_BACK_RPM) {
+            encoderMissing = false;
+            event = String.format(java.util.Locale.US, "flywheel encoder reads again (%.0f RPM): velocity control", rpm);
         }
         // An encoder that reads 0 while the motor turns (current not at stall) -> open-loop
         if (closedLoop && noEncoderSignal() && ENCODER_FALLBACK && !(STALL_GUARD && slow && amps > STALL_AMPS)) {

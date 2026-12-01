@@ -472,6 +472,7 @@ public class JohnAuto extends LinearOpMode {
     private double intakeOffAtS = Double.NaN;
     /** The camera has seen a HIVE tag in this run (INIT included): it works, so not seeing one means something. */
     private boolean cameraSawTags;
+    private int hubResetsAtStart;
     /** The GARDEN balls are on board: aim / volley 2 run the GARDEN-side intake to feed the indexer. */
     private boolean feedFromIntake;
     private CsvLog log;
@@ -573,6 +574,7 @@ public class JohnAuto extends LinearOpMode {
 
         log = new CsvLog("john_auto", LOG_HEADER);
         clock.reset();
+        hubResetsAtStart = HubReads.resets();
         Pose start = startPose(settings.startPose(), startFix);
         follower.setPose(start);
         watchdog.poseSet();
@@ -619,6 +621,13 @@ public class JohnAuto extends LinearOpMode {
         lastLoopS = clock.seconds();
         while (opModeIsActive()) {
             hubs.clear();
+            if (hubs.resetThisLoop()) {
+                logEvent("EXPANSION HUB RESET (power loss): flywheel, indexer and intakes get their settings again");
+            }
+            String intakeReset = intake.update();
+            if (intakeReset != null) {
+                logEvent(intakeReset);
+            }
             double nowS = clock.seconds();
             if (STEP_MODE && step.startsWith("press Y")) {
                 waitedS += nowS - lastLoopS;   // waiting for Y is not autonomous time
@@ -666,6 +675,9 @@ public class JohnAuto extends LinearOpMode {
             }
             AutoSettings.saveUpAudience(blackboard, tracker.upAudience());
 
+            if (HubReads.resets() != hubResetsAtStart) {
+                telemetry.addLine("!!! EXPANSION HUB LOST POWER: check the battery / cables");
+            }
             if (!cameraSawTags) {
                 // r3081: the camera saw nothing all Auto; volley 1 aimed by calculation, volley 2 skipped
                 telemetry.addLine("!!! CAMERA: NO TAG SEEN THIS RUN");

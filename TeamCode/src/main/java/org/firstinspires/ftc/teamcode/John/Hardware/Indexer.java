@@ -1,5 +1,6 @@
 package org.firstinspires.ftc.teamcode.John.Hardware;
 
+import org.firstinspires.ftc.teamcode.John.Util.HubReads;
 import com.acmerobotics.dashboard.config.Config;
 import com.qualcomm.robotcore.hardware.DcMotor;
 import com.qualcomm.robotcore.hardware.DcMotorEx;
@@ -141,6 +142,10 @@ public class Indexer {
     private double lastAmps = Double.NaN;
     private double appliedP = Double.NaN;
     private int appliedTolerance = Integer.MIN_VALUE;
+    private int hubResetsSeen = HubReads.resets();
+    /** Encoder counts lost in an Expansion Hub power loss (it counts from 0 again where the prong is). */
+    private int offsetTicks;
+    private int lastRawTicks;
 
     /**
      * The encoder was zeroed (closed) in this app session. The hub keeps counting between OpModes, so
@@ -165,6 +170,7 @@ public class Indexer {
 
     /** GATE: the prong is closed (vertical down) right now: count from here, and stay closed. */
     public void rezero() {
+        offsetTicks = 0;
         motor.setMode(DcMotor.RunMode.STOP_AND_RESET_ENCODER);
         motor.setTargetPosition(0);
         motor.setMode(DcMotor.RunMode.RUN_TO_POSITION);
@@ -236,10 +242,25 @@ public class Indexer {
 
     /** Reads the position, handles jams and drives toward the target. Call every loop. */
     public void update() {
-        applyGains();
         event = null;
+        if (HubReads.resets() != hubResetsSeen) {
+            // The Expansion Hub lost power: its encoder counts from 0 again where the prong stands (it
+            // does not move without power), and the motor is back in its defaults. Keep the angle and
+            // send everything again.
+            hubResetsSeen = HubReads.resets();
+            offsetTicks += lastRawTicks;
+            targetSent = Integer.MIN_VALUE;
+            powerSent = Double.NaN;
+            runToPosition = false;
+            appliedP = Double.NaN;
+            appliedTolerance = Integer.MIN_VALUE;
+            motor.setZeroPowerBehavior(DcMotor.ZeroPowerBehavior.BRAKE);
+            event = "indexer: Expansion Hub reset, settings sent again (angle kept)";
+        }
+        applyGains();
         lastAmps = Double.NaN;   // only read this loop while a step is under way
-        degrees = motor.getCurrentPosition() / TICKS_PER_REV * 360.0;
+        lastRawTicks = motor.getCurrentPosition();
+        degrees = (lastRawTicks + offsetTicks) / TICKS_PER_REV * 360.0;
         double now = timer.milliseconds();
         int target = targetTicks();
         if (target != checkedTarget) {
@@ -348,7 +369,7 @@ public class Indexer {
 
     private void drive(int targetTicks, double power) {
         if (targetTicks != targetSent) {
-            motor.setTargetPosition(targetTicks);
+            motor.setTargetPosition(targetTicks - offsetTicks);
             targetSent = targetTicks;
         }
         if (!runToPosition) {

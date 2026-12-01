@@ -603,9 +603,17 @@ public class JohnTeleOp extends LinearOpMode {
                             + "%d frames)", initTimer.seconds(), initFrames));
         }
 
+        int hubResetsAtStart = HubReads.resets();
         while (opModeIsActive()) {
             hubs.clear();
             String event = null;
+            if (hubs.resetThisLoop()) {
+                event = "EXPANSION HUB RESET (power loss): flywheel, indexer and intakes get their settings again";
+            }
+            String intakeReset = intake.update();
+            if (intakeReset != null) {
+                event = event == null ? intakeReset : event + "; " + intakeReset;
+            }
             // Held buttons run the automated actions; pressed (edge) buttons toggle / step
             boolean shootHeld = gamepad1.a;
             boolean relocalizeHeld = gamepad1.back;
@@ -1094,6 +1102,9 @@ public class JohnTeleOp extends LinearOpMode {
             }
             if (!cameraSawTags) {
                 telemetry.addLine("!!! CAMERA: NO TAG SEEN YET");
+            }
+            if (HubReads.resets() != hubResetsAtStart) {
+                telemetry.addLine("!!! EXP. HUB LOST POWER: battery?");
             }
             if (watchdog.lost()) {
                 telemetry.addLine("!!! NO ODOMETRY: IMU drive, A = vision shot");

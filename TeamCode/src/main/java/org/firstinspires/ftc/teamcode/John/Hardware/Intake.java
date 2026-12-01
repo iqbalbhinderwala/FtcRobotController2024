@@ -1,5 +1,6 @@
 package org.firstinspires.ftc.teamcode.John.Hardware;
 
+import org.firstinspires.ftc.teamcode.John.Util.HubReads;
 import static com.pedropathing.ivy.commands.Commands.instant;
 
 import com.acmerobotics.dashboard.config.Config;
@@ -46,6 +47,9 @@ public class Intake {
     private final DcMotorEx intakeB;
     private double sentA = Double.NaN;
     private double sentB = Double.NaN;
+    private double wantA;
+    private double wantB;
+    private int hubResetsSeen = HubReads.resets();
     private String status = "off";
 
     public Intake(HardwareMap hardwareMap) {
@@ -82,7 +86,28 @@ public class Intake {
         status = "off";
     }
 
+    /**
+     * Call every loop: after an Expansion Hub power loss (HubReads) the motors are back in their defaults
+     * and stopped; send the mode and the last powers again. Returns an event for the log, or null.
+     */
+    public String update() {
+        if (HubReads.resets() == hubResetsSeen) {
+            return null;
+        }
+        hubResetsSeen = HubReads.resets();
+        for (DcMotorEx m : new DcMotorEx[]{intakeA, intakeB}) {
+            m.setMode(DcMotor.RunMode.RUN_WITHOUT_ENCODER);
+            m.setZeroPowerBehavior(DcMotor.ZeroPowerBehavior.FLOAT);
+        }
+        sentA = Double.NaN;
+        sentB = Double.NaN;
+        apply(wantA, wantB);
+        return "intakes: Expansion Hub reset, settings sent again";
+    }
+
     private void apply(double a, double b) {
+        wantA = a;
+        wantB = b;
         intakeA.setDirection(A_REVERSED ? DcMotorSimple.Direction.REVERSE : DcMotorSimple.Direction.FORWARD);
         intakeB.setDirection(B_REVERSED ? DcMotorSimple.Direction.REVERSE : DcMotorSimple.Direction.FORWARD);
         // Write only on a change: TeleOp calls this every loop, and each write is a hub round trip
