@@ -39,6 +39,7 @@ import org.firstinspires.ftc.teamcode.John.RobotGeometry;
 import org.firstinspires.ftc.teamcode.John.ShootingZone;
 import org.firstinspires.ftc.teamcode.John.Util.CsvLog;
 import org.firstinspires.ftc.teamcode.John.Util.HubReads;
+import org.firstinspires.ftc.teamcode.John.Util.LoopProfiler;
 import org.firstinspires.ftc.teamcode.John.Vision.CellTracker;
 import org.firstinspires.ftc.teamcode.John.Vision.HiveCamera;
 import org.firstinspires.ftc.teamcode.John.Vision.HiveTags;
@@ -573,6 +574,8 @@ public class JohnAuto extends LinearOpMode {
         }
 
         log = new CsvLog("john_auto", LOG_HEADER);
+        LoopProfiler prof = new LoopProfiler("auto", "reads", "misc", "follower", "watchdog", "camera", "routine",
+                "shooter", "telemetry", "dashboard", "log");
         clock.reset();
         hubResetsAtStart = HubReads.resets();
         Pose start = startPose(settings.startPose(), startFix);
@@ -620,6 +623,7 @@ public class JohnAuto extends LinearOpMode {
 
         lastLoopS = clock.seconds();
         while (opModeIsActive()) {
+            prof.start();
             hubs.clear();
             if (hubs.resetThisLoop()) {
                 logEvent("EXPANSION HUB RESET (power loss): flywheel, indexer and intakes get their settings again");
@@ -628,6 +632,7 @@ public class JohnAuto extends LinearOpMode {
             if (intakeReset != null) {
                 logEvent(intakeReset);
             }
+            prof.lap("reads");
             double nowS = clock.seconds();
             if (STEP_MODE && step.startsWith("press Y")) {
                 waitedS += nowS - lastLoopS;   // waiting for Y is not autonomous time
@@ -643,8 +648,11 @@ public class JohnAuto extends LinearOpMode {
             if (gamepad1.yWasPressed()) {
                 advance = true;
             }
+            prof.lap("misc");
             follower.update();
+            prof.lap("follower");
             OdometryWatchdog.State state = watchdog.check(follower);
+            prof.lap("watchdog");
             frame = camera.poll();
             if (frame != null && !frame.tags.isEmpty() && !cameraSawTags) {
                 cameraSawTags = true;
@@ -654,7 +662,9 @@ public class JohnAuto extends LinearOpMode {
             if (tracker.event() != null) {
                 logEvent(tracker.event());
             }
+            prof.lap("camera");
             Scheduler.execute();
+            prof.lap("routine");
             Pose pose = follower.pose();
             if (spinGoal != null && driveSeconds(pose, spinGoal) <= SPIN_LEAD_S) {
                 spinGoal = null;
@@ -674,6 +684,7 @@ public class JohnAuto extends LinearOpMode {
                 AutoSettings.savePose(blackboard, pose);
             }
             AutoSettings.saveUpAudience(blackboard, tracker.upAudience());
+            prof.lap("shooter");
 
             if (HubReads.resets() != hubResetsAtStart) {
                 telemetry.addLine("!!! EXPANSION HUB LOST POWER: check the battery / cables");
@@ -696,6 +707,7 @@ public class JohnAuto extends LinearOpMode {
             telemetry.addData("Blocked / pushed", "%d%s", watcher.trips(),
                     watcher.trips() > 0 ? ": last " + watcher.reason() : "");
             telemetry.update();
+            prof.lap("telemetry");
 
             TelemetryPacket packet = new TelemetryPacket(Drawing.drawDefaultField());
             Drawing.drawField(packet.fieldOverlay());
@@ -703,9 +715,13 @@ public class JohnAuto extends LinearOpMode {
             Drawing.drawTags(packet.fieldOverlay(), pose, frame);
             Drawing.drawTarget(packet.fieldOverlay(), null, target[0], target[1], "orange");
             dashboard.sendTelemetryPacket(packet);
+            prof.lap("dashboard");
 
             logRow(null);
+            prof.lap("log");
+            prof.end();
         }
+        prof.close();
         logEvent("stop at " + Drawing.format(follower.pose()));
         shooter.stop();
         intake.off();

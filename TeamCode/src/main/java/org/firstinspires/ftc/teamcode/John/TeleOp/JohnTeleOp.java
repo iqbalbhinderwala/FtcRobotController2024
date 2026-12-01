@@ -35,6 +35,7 @@ import org.firstinspires.ftc.teamcode.John.RobotGeometry;
 import org.firstinspires.ftc.teamcode.John.ShootingZone;
 import org.firstinspires.ftc.teamcode.John.Util.CsvLog;
 import org.firstinspires.ftc.teamcode.John.Util.HubReads;
+import org.firstinspires.ftc.teamcode.John.Util.LoopProfiler;
 import org.firstinspires.ftc.teamcode.John.Vision.CellTracker;
 import org.firstinspires.ftc.teamcode.John.Vision.HiveCamera;
 import org.firstinspires.ftc.teamcode.John.Vision.HiveTags;
@@ -604,7 +605,10 @@ public class JohnTeleOp extends LinearOpMode {
         }
 
         int hubResetsAtStart = HubReads.resets();
+        LoopProfiler prof = new LoopProfiler("teleop", "reads", "camera", "control", "follower", "fallback",
+                "shooter", "telemetry", "dashboard", "log");
         while (opModeIsActive()) {
+            prof.start();
             hubs.clear();
             String event = null;
             if (hubs.resetThisLoop()) {
@@ -614,6 +618,7 @@ public class JohnTeleOp extends LinearOpMode {
             if (intakeReset != null) {
                 event = event == null ? intakeReset : event + "; " + intakeReset;
             }
+            prof.lap("reads");
             // Held buttons run the automated actions; pressed (edge) buttons toggle / step
             boolean shootHeld = gamepad1.a;
             boolean relocalizeHeld = gamepad1.back;
@@ -733,6 +738,7 @@ public class JohnTeleOp extends LinearOpMode {
                 }
             }
 
+            prof.lap("camera");
             // ---- Buttons ----
             if (trimUp || trimDown || trimReset) {
                 shooter.setTrimRpm(trimReset ? 0.0 : shooter.trimRpm() + (trimUp ? TRIM_STEP_RPM : -TRIM_STEP_RPM));
@@ -986,8 +992,10 @@ public class JohnTeleOp extends LinearOpMode {
                     follower.manual(powers);
                 }
             }
+            prof.lap("control");
             follower.update();
             OdometryWatchdog.State state = watchdog.check(follower);
+            prof.lap("follower");
             pose = follower.pose();
             if (watchdog.ok()) {
                 fallback.alignTo(pose.heading());   // the IMU carries on from here if the Pinpoint fails
@@ -1046,6 +1054,7 @@ public class JohnTeleOp extends LinearOpMode {
             }
             wasFiring = shooter.firing();
 
+            prof.lap("fallback");
             // ---- Shooter, intakes ----
             double[] target = tracker.target();
             double distance = Math.hypot(target[0] - pose.x(), target[1] - pose.y());
@@ -1092,6 +1101,7 @@ public class JohnTeleOp extends LinearOpMode {
                 intake.set(intakePower);
             }
 
+            prof.lap("shooter");
             // ---- Telemetry, Dashboard, log ----
             // Short lines for the drivers (the Driver Station wraps past ~40 characters), the most
             // important first; warnings only when something is wrong. TELEMETRY_DETAILS adds the rest.
@@ -1162,6 +1172,7 @@ public class JohnTeleOp extends LinearOpMode {
                 telemetry.addLine("dpad trim | Back re-position | Start odom");
             }
             telemetry.update();
+            prof.lap("telemetry");
 
             Pose aimPose = shot == Shot.AIM || shot == Shot.FIRE ? aimer.aimPose() : null;
             TelemetryPacket packet = new TelemetryPacket(Drawing.drawDefaultField());
@@ -1182,6 +1193,7 @@ public class JohnTeleOp extends LinearOpMode {
             packet.put("batteryV", shooter.flywheel().voltage());
             packet.put("indexerSteps", shooter.indexer().stepCount());
             dashboard.sendTelemetryPacket(packet);
+            prof.lap("dashboard");
 
             Object[] cam = TagLocalizer.logCheck(frame, pose);   // odometry check (camera position, odometry heading)
             Object[] pods = watchdog.podReadings();   // raw pod counts and Pinpoint velocities (no extra read)
@@ -1195,7 +1207,10 @@ public class JohnTeleOp extends LinearOpMode {
                     cam[0], cam[1], cam[2], intake.status(), intake.velocityA(), intake.velocityB(), buttonsHeld(),
                     pods[0], pods[1], pods[2], pods[3], pods[4], pods[5],
                     drv[0], drv[1], drv[2], drv[3], drv[4], drv[5], event);
+            prof.lap("log");
+            prof.end();
         }
+        prof.close();
         shooter.stop();
         intake.off();
         camera.stop();
