@@ -41,6 +41,14 @@ public class FallbackDrive {
     private double offset;
     private double yaw;
     private double turnRate;
+    private boolean fresh;
+    private final com.qualcomm.robotcore.util.ElapsedTime sinceRead = new com.qualcomm.robotcore.util.ElapsedTime();
+    /**
+     * update(false): read the yaw only this often. Each IMU value is its own I2C read over the hub link
+     * (several round trips): reading yaw + turn rate every loop cost TeleOp ~11 ms of its 25-28 ms loop
+     * (2026-12-02, r3094 / r3104).
+     */
+    public static double SLOW_READ_MS = 250;
     private boolean modesSet;
 
     public FallbackDrive(HardwareMap hardwareMap) {
@@ -76,12 +84,31 @@ public class FallbackDrive {
         return imu != null;
     }
 
-    /** Reads the IMU (yaw and turn rate). Call once per loop. */
+    /** Reads the IMU (yaw and turn rate) now. */
     public void update() {
-        if (imu != null) {
-            yaw = imu.getRobotYawPitchRollAngles().getYaw(AngleUnit.RADIANS);
-            turnRate = imu.getRobotAngularVelocity(AngleUnit.RADIANS).zRotationRate;
+        update(true);
+    }
+
+    /**
+     * Call once per loop. needed (the IMU heading is in use): yaw and turn rate every loop. Otherwise
+     * only the yaw, every SLOW_READ_MS, to keep alignTo() current (turnRate() then reads 0).
+     */
+    public void update(boolean needed) {
+        fresh = false;
+        if (imu == null) {
+            return;
         }
+        if (needed || sinceRead.milliseconds() >= SLOW_READ_MS) {
+            yaw = imu.getRobotYawPitchRollAngles().getYaw(AngleUnit.RADIANS);
+            turnRate = needed ? imu.getRobotAngularVelocity(AngleUnit.RADIANS).zRotationRate : 0.0;
+            sinceRead.reset();
+            fresh = true;
+        }
+    }
+
+    /** The yaw was read in this loop's update(): alignTo() pairs it with a heading from the same moment. */
+    public boolean fresh() {
+        return fresh;
     }
 
     /** Field heading (radians): IMU yaw + the offset (as of the last update()). */

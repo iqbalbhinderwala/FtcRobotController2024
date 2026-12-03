@@ -694,7 +694,7 @@ public class JohnTeleOp extends LinearOpMode {
             // ---- Odometry state (from the last loop's check) ----
             boolean lost = watchdog.lost();
             boolean degraded = lost || (!watchdog.ok() && shot == Shot.IDLE);
-            fallback.update();
+            fallback.update(!watchdog.ok());   // every loop only while the IMU heading is in use
 
             // ---- Camera: the tracker uses only frames taken standing still ----
             Pose pose = follower.pose();
@@ -1026,7 +1026,7 @@ public class JohnTeleOp extends LinearOpMode {
             OdometryWatchdog.State state = watchdog.check(follower);
             prof.lap("follower");
             pose = follower.pose();
-            if (watchdog.ok()) {
+            if (watchdog.ok() && fallback.fresh()) {
                 fallback.alignTo(pose.heading());   // the IMU carries on from here if the Pinpoint fails
             }
 
