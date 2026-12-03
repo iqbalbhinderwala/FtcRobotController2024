@@ -41,7 +41,11 @@ import java.util.Locale;
  *
  * gamepad1 (between volleys): A volley (A again during one: stop, close, save); dpad up / down target
  * +/- TARGET_STEP_RPM; dpad right / left balls loaded +/- 1 (for the log); Y flywheel on / off;
- * RB / LB prong open / close by hand (loading); B intakes in on / off.
+ * RB / LB prong open / close by hand (loading); B intakes in on / off; X clears the gap statistics.
+ *
+ * The Driver Station shows the gaps of the current / last volley (from the gate opening to ball 1, then
+ * between balls) and, over the last GAP_STATS_VOLLEYS volleys, each gap's average and range: for
+ * comparing changes to the ball path (a drag strip, the intake running) on the spot.
  *
  * Start with the prong vertical down (closed) and the balls behind it.
  */
@@ -68,6 +72,8 @@ public class TrainRecorder extends LinearOpMode {
     public static double POST_MS = 500;
     /** Run the intakes during the volley (pushes the train; off = the balls roll by gravity). */
     public static boolean INTAKE_DURING_VOLLEY = false;
+    /** Gap statistics over this many of the last volleys (X clears them). */
+    public static int GAP_STATS_VOLLEYS = 10;
 
     private enum Phase { IDLE, SPIN_UP, OPEN, AFTER }
 
@@ -115,6 +121,7 @@ public class TrainRecorder extends LinearOpMode {
         double climbedTo = 0;      // highest speed since the dip's lowest point (for a second drop)
         double lastRecoveredMs = Double.NaN;
         List<String> summary = new ArrayList<>();
+        List<double[]> gapHistory = new ArrayList<>();   // per volley: open -> ball 1, then ball-to-ball gaps (ms)
 
         while (opModeIsActive()) {
             hubs.clear();
@@ -123,6 +130,9 @@ public class TrainRecorder extends LinearOpMode {
             boolean up = gamepad1.dpadUpWasPressed(), down = gamepad1.dpadDownWasPressed();
             boolean more = gamepad1.dpadRightWasPressed(), fewer = gamepad1.dpadLeftWasPressed();
             boolean openHand = gamepad1.rightBumperWasPressed(), closeHand = gamepad1.leftBumperWasPressed();
+            if (gamepad1.xWasPressed()) {
+                gapHistory.clear();
+            }
 
             if (phase == Phase.IDLE) {
                 if (up) TARGET_RPM += TARGET_STEP_RPM;
@@ -258,6 +268,10 @@ public class TrainRecorder extends LinearOpMode {
                         results.flush();
                         summary.add(0, s);
                         while (summary.size() > 3) summary.remove(summary.size() - 1);
+                        if (!dips.isEmpty()) {
+                            gapHistory.add(gaps(dips));
+                            while (gapHistory.size() > Math.max(1, GAP_STATS_VOLLEYS)) gapHistory.remove(0);
+                        }
                         event = s;
                         if (log != null) {
                             log.row(volleyTimer.seconds(), phase, target, rpm, flywheel.ticks(), flywheel.power(),
@@ -295,6 +309,12 @@ public class TrainRecorder extends LinearOpMode {
                     indexer.degrees(), indexer.stuck() ? " STUCK: clear the ball" : "");
             telemetry.addData("Intakes", "%s (B)", intakesOn ? "in" : "off");
             telemetry.addData("Balls this volley", "%d", dips.size());
+            if (!dips.isEmpty()) {
+                telemetry.addData("Gaps (ms)", gapLine(gaps(dips)));
+            }
+            if (!gapHistory.isEmpty()) {
+                telemetry.addData("Last " + gapHistory.size() + " volleys (X: clear)", gapStats(gapHistory));
+            }
             for (String s : summary) {
                 telemetry.addLine(s);
             }
@@ -309,6 +329,46 @@ public class TrainRecorder extends LinearOpMode {
             log.close();
         }
         results.close();
+    }
+
+    /** Open -> ball 1, then ball 1 -> 2, 2 -> 3, ... (ms, from the dip starts). */
+    private static double[] gaps(List<Dip> dips) {
+        double[] g = new double[dips.size()];
+        for (int i = 0; i < dips.size(); i++) {
+            g[i] = i == 0 ? dips.get(0).startMs : dips.get(i).startMs - dips.get(i - 1).startMs;
+        }
+        return g;
+    }
+
+    private static String gapLine(double[] g) {
+        StringBuilder s = new StringBuilder(String.format(Locale.US, "open->1 %.0f", g[0]));
+        for (int i = 1; i < g.length; i++) {
+            s.append(String.format(Locale.US, " | %d->%d %.0f", i, i + 1, g[i]));
+        }
+        return s.toString();
+    }
+
+    /** Per gap position over the volleys that had it: average (min-max). */
+    private static String gapStats(List<double[]> history) {
+        int longest = 0;
+        for (double[] g : history) longest = Math.max(longest, g.length);
+        StringBuilder s = new StringBuilder();
+        for (int i = 0; i < longest; i++) {
+            double sum = 0, lo = Double.MAX_VALUE, hi = -Double.MAX_VALUE;
+            int n = 0;
+            for (double[] g : history) {
+                if (g.length > i) {
+                    sum += g[i];
+                    lo = Math.min(lo, g[i]);
+                    hi = Math.max(hi, g[i]);
+                    n++;
+                }
+            }
+            if (s.length() > 0) s.append(" | ");
+            s.append(i == 0 ? "open->1 " : String.format(Locale.US, "%d->%d ", i, i + 1));
+            s.append(String.format(Locale.US, "%.0f (%.0f-%.0f, n%d)", sum / n, lo, hi, n));
+        }
+        return s.toString();
     }
 
     private static String summarize(int volley, List<Dip> dips, double target, String closedBy) {
