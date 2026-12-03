@@ -29,7 +29,10 @@ import java.util.Map;
  * The pulse is timed, and its length tunes itself per target: after every pulse the real drop (target -
  * bottom) changes the length by PULSE_LEARN x the error / PULSE_DECEL_RPM_PER_MS. (2026-12-02, r3099: a
  * pulse that stopped when the reading showed the drop missed 500 +-60 on 71% of the trials: the reading
- * lags ~45 ms and moves in ~43 RPM steps, so the pulse ran 35-75 ms at random, at ~14 RPM lost per ms.) CAL_PULSES
+ * lags ~45 ms and moves in ~43 RPM steps, so the pulse ran 35-75 ms at random, at ~14 RPM lost per ms.
+ * 2026-12-03: the pulse now runs as one block with nothing else in the loop, so it ends on time; before,
+ * the loop's logging, Dashboard and telemetry made each pass ~17 ms and the timed pulses still ran ~12 ms
+ * long by a varying amount: drops 250-750 RPM, falls 75 ms against 40 ms for a real ball.) CAL_PULSES
  * practice pulses ("cal" rows, not in the averages) come first at each target; it keeps learning during
  * the sweep (the battery drains). Trials whose drop is off by more than DROP_TOL_RPM are logged
  * (drop_ok = 0) but left out of the averages. Per trial:
@@ -57,11 +60,16 @@ import java.util.Map;
 public class RecoverySweep extends LinearOpMode {
 
     /** v3 shoots 2500-2700 (the v2 table + 300); 2026-12-02 compared 2300 / 2800. */
-    public static String TARGETS = "2600,2800";
-    /** 2026-12-03: P between 45 and 60, and full / partial with P 60 behind them (they had P 10 before). */
-    public static String CANDIDATES = "hub P45;hub P50;hub P55;hub P60;full m50 P60;partial 0.25 P60";
-    public static String SIM_LOOPS_MS = "15,27";
-    public static int REPEATS = 5;
+    public static String TARGETS = "2500,2700";
+    /**
+     * 2026-12-03: P between 45 and 60 (above 60 would only overshoot more: P60 already gets back as fast as
+     * full power), and full power with P 60 behind it (it had P 10 before). Partial power dropped: it never
+     * beat full power or P60.
+     */
+    public static String CANDIDATES = "hub P45;hub P50;hub P55;hub P60;full m50 P60";
+    /** 16 ms = TeleOp and Auto since the IMU fix; the hub settings did not depend on the loop anyway. */
+    public static String SIM_LOOPS_MS = "16";
+    public static int REPEATS = 8;
     /** Spin up and hold this long before the first trial at a target, and between trials. */
     public static double SPINUP_MS = 3000;
     public static double SETTLE_MS = 1200;
@@ -81,6 +89,19 @@ public class RecoverySweep extends LinearOpMode {
     public static double PULSE_DECEL_RPM_PER_MS = 14;
     public static double PULSE_MIN_MS = 10;
     public static double PULSE_MAX_MS = 120;
+    /**
+     * Health checks (2026-12-03), so a run that cannot give good numbers stops early instead of after
+     * 7-10 min: after the practice pulses at a target the last CAL_CHECK drops must be within
+     * DROP_TOL_RPM (else up to CAL_EXTRA_MAX more practice pulses, then a pause); during the trials at
+     * least HEALTH_MIN_OK of the last HEALTH_WINDOW drops must be (else a pause); and the battery, read
+     * while holding speed just before a pulse, must be at least MIN_BATTERY_V (else a pause). A pause shows
+     * why: A goes on anyway, B stops.
+     */
+    public static int CAL_CHECK = 3;
+    public static int CAL_EXTRA_MAX = 8;
+    public static int HEALTH_WINDOW = 10;
+    public static int HEALTH_MIN_OK = 6;
+    public static double MIN_BATTERY_V = 11.3;
     /** Watch the recovery this long after the pulse. */
     public static double OBSERVE_MS = 900;
     /** "Back" = within this of the target. */
@@ -157,6 +178,10 @@ public class RecoverySweep extends LinearOpMode {
         Map<String, Stats> stats = new LinkedHashMap<>();
         Map<Double, Double> pulseMs = new LinkedHashMap<>();   // per target: the learned pulse length
         double pulseUsedMs = 0;
+        Map<Double, List<Double>> calDrops = new LinkedHashMap<>();
+        Map<Double, Integer> calExtra = new LinkedHashMap<>();
+        List<Boolean> recentOk = new ArrayList<>();
+        String pauseReason = "";
         ElapsedTime clock = new ElapsedTime();
         ElapsedTime phaseTimer = new ElapsedTime();
         ElapsedTime controlTimer = new ElapsedTime();
@@ -173,6 +198,10 @@ public class RecoverySweep extends LinearOpMode {
             hubs.clear();
             if (gamepad1.aWasPressed()) {
                 running = !running;
+                if (running) {
+                    pauseReason = "";
+                    recentOk.clear();   // a fresh window after a pause
+                }
             }
             if (gamepad1.bWasPressed()) {
                 break;
@@ -184,6 +213,10 @@ public class RecoverySweep extends LinearOpMode {
             if (!running && phase == Phase.IDLE) {
                 flywheel.setOn(false);
                 flywheel.update();
+                if (!pauseReason.isEmpty()) {
+                    telemetry.addLine("!!! " + pauseReason);
+                    telemetry.addLine("A: go on anyway, B: stop.");
+                }
                 telemetry.addLine(String.format(Locale.US, "Paused at trial %d / %d. A: go.", at + 1, trials.size()));
                 showStats(stats);
                 telemetry.update();
@@ -201,25 +234,32 @@ public class RecoverySweep extends LinearOpMode {
             // The candidate's control, at the simulated loop time
             boolean control = controlTimer.milliseconds() >= tr.loopMs;
             if (phase == Phase.PULSE) {
+                // The whole pulse here, timed on its own: no logging, Dashboard or telemetry in between, so
+                // it ends on time (2026-12-02 the loop ran ~17 ms a pass, so pulses ran ~12 ms long, by a
+                // different amount each time, and the drops spread 250-750 RPM)
+                pulseUsedMs = pulseMs.computeIfAbsent(tr.target, k -> PULSE_START_MS);
+                log.row(clock.seconds(), at + 1, tr.candidate, tr.target, tr.loopMs, phase, rpm, "pulse",
+                        PULSE_POWER, null, null, flywheel.voltage());
                 flywheel.setManualPower(PULSE_POWER);
                 flywheel.update();
-                pulseUsedMs = pulseMs.computeIfAbsent(tr.target, k -> PULSE_START_MS);
-                if (nowMs >= pulseUsedMs) {
-                    flywheel.setManualPower(null);
-                    phase = Phase.OBSERVE;
-                    phaseTimer.reset();
-                    releaseMs = 0;
-                    bottomRpm = rpm;
-                    bottomMs = 0;
-                    peakAfterBottom = rpm;
-                    backMs = -1;
-                    at125 = Double.NaN;
-                    at200 = Double.NaN;
-                    lastOutWideMs = 0;
-                    lastOutTightMs = 0;
-                    controlTimer.reset();
-                    flywheel.update();
+                ElapsedTime pulseTimer = new ElapsedTime();
+                while (pulseTimer.milliseconds() < pulseUsedMs && opModeIsActive()) {
+                    Thread.yield();
                 }
+                flywheel.setManualPower(null);
+                phase = Phase.OBSERVE;
+                phaseTimer.reset();
+                releaseMs = 0;
+                bottomRpm = rpm;
+                bottomMs = 0;
+                peakAfterBottom = rpm;
+                backMs = -1;
+                at125 = Double.NaN;
+                at200 = Double.NaN;
+                lastOutWideMs = 0;
+                lastOutTightMs = 0;
+                controlTimer.reset();
+                flywheel.update();
             } else if (control) {
                 controlTimer.reset();
                 flywheel.update();
@@ -227,6 +267,14 @@ public class RecoverySweep extends LinearOpMode {
 
             if (phase == Phase.SETTLE) {
                 double hold = Double.isNaN(lastTarget) || lastTarget != tr.target ? SPINUP_MS : SETTLE_MS;
+                if (nowMs >= hold && flywheel.atSpeed() && flywheel.voltage() < MIN_BATTERY_V) {
+                    // Too low to compare fairly (and close to a brownout): redo this trial after a pause
+                    pauseReason = String.format(Locale.US, "Battery %.1f V while holding %.0f RPM (minimum %.1f V): "
+                            + "charge or swap it", flywheel.voltage(), tr.target, MIN_BATTERY_V);
+                    running = false;
+                    phase = Phase.IDLE;
+                    continue;
+                }
                 if (nowMs >= hold && flywheel.atSpeed()) {
                     lastTarget = tr.target;
                     phase = Phase.PULSE;
@@ -274,6 +322,46 @@ public class RecoverySweep extends LinearOpMode {
                     results.flush();
                     String key = String.format(Locale.US, "%-12s %4.0f %2.0f ms", tr.candidate, tr.target, tr.loopMs);
                     Stats st = stats.computeIfAbsent(key, k -> new Stats());
+                    if (tr.candidate.equals("cal")) {
+                        List<Double> cd = calDrops.computeIfAbsent(tr.target, k -> new ArrayList<>());
+                        cd.add(drop);
+                        boolean lastCal = at + 1 >= trials.size() || !trials.get(at + 1).candidate.equals("cal")
+                                || trials.get(at + 1).target != tr.target;
+                        if (lastCal) {
+                            int bad = 0;
+                            for (int i = Math.max(0, cd.size() - CAL_CHECK); i < cd.size(); i++) {
+                                if (Math.abs(cd.get(i) - DROP_RPM) > DROP_TOL_RPM) bad++;
+                            }
+                            int extra = calExtra.getOrDefault(tr.target, 0);
+                            if (cd.size() < CAL_CHECK || bad > 0) {
+                                if (extra < CAL_EXTRA_MAX) {
+                                    calExtra.put(tr.target, extra + 1);
+                                    trials.add(at + 1, new Trial("cal", tr.target, tr.loopMs, tr.repeat + 1));
+                                } else {
+                                    StringBuilder last = new StringBuilder();
+                                    for (int i = Math.max(0, cd.size() - CAL_CHECK); i < cd.size(); i++) {
+                                        last.append(last.length() > 0 ? " / " : "").append(Math.round(cd.get(i)));
+                                    }
+                                    pauseReason = String.format(Locale.US, "Simulated ball not steady at %.0f RPM after "
+                                            + "%d practice pulses: last drops %s (want %.0f +-%.0f). Check the battery and "
+                                            + "the flywheel", tr.target, cd.size(), last, DROP_RPM, DROP_TOL_RPM);
+                                    running = false;
+                                }
+                            }
+                        }
+                    } else {
+                        recentOk.add(dropOk);
+                        while (recentOk.size() > HEALTH_WINDOW) recentOk.remove(0);
+                        int ok = 0;
+                        for (boolean b : recentOk) if (b) ok++;
+                        if (recentOk.size() >= HEALTH_WINDOW && ok < HEALTH_MIN_OK) {
+                            pauseReason = String.format(Locale.US, "Only %d of the last %d drops were %.0f +-%.0f RPM: "
+                                    + "the results would be thin. Check the battery and the flywheel", ok,
+                                    recentOk.size(), DROP_RPM, DROP_TOL_RPM);
+                            running = false;
+                            recentOk.clear();
+                        }
+                    }
                     if (!dropOk || tr.candidate.equals("cal")) {
                         st.rejected++;
                         // An off-size drop is tried again at the end (at most a third more trials in all)
@@ -323,6 +411,11 @@ public class RecoverySweep extends LinearOpMode {
             packet.put("target", tr.target);
             FtcDashboard.getInstance().sendTelemetryPacket(packet);
             if (clock.milliseconds() % 200 < 20) {
+                int okNow = 0;
+                for (boolean b : recentOk) if (b) okNow++;
+                telemetry.addLine(String.format(Locale.US, "Health: drops in size %d of the last %d (pause under %d of %d), "
+                        + "battery %.1f V (min %.1f)", okNow, recentOk.size(), HEALTH_MIN_OK, HEALTH_WINDOW,
+                        flywheel.voltage(), MIN_BATTERY_V));
                 telemetry.addLine(String.format(Locale.US, "Trial %d / %d: %s at %.0f, loop %.0f ms (%s)", at + 1,
                         trials.size(), tr.candidate, tr.target, tr.loopMs, phase));
                 telemetry.addLine(String.format(Locale.US, "%.0f RPM, %s, %.1f V; pulse %.0f ms", rpm,
