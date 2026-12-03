@@ -82,11 +82,13 @@ public class Indexer {
      * to the 50 deg release, ramping the Core Hex that could turn it in well under 0.1 s. The momentum
      * carries it past the release; position control stops it (its overshoot is harmless: more open).
      * Closing stays as it is. FAST_OPEN_MAX_MS: position control takes over anyway (a jammed ball).
-     * Off until tested (Mechanism Test RB / Train Recorder: indexer_deg against time).
+     * 2026-12-02 (Mechanism Test, r3091/r3092/r3097): 50 deg in about 86 ms at power 1.0 until 35 deg, peak
+     * 70-74 deg (1 of 7 to 98). Until 45 deg overshot to 80-108 about half the time; power 0.8 released
+     * 94 ms and 0.6 122 ms without less overshoot than 1.0.
      */
-    public static boolean FAST_OPEN = false;
+    public static boolean FAST_OPEN = true;
     public static double FAST_OPEN_POWER = 1.0;
-    public static double FAST_OPEN_UNTIL_DEG = 45;
+    public static double FAST_OPEN_UNTIL_DEG = 35;
     public static double FAST_OPEN_MAX_MS = 250;
     public static int TOLERANCE_TICKS = 2;
     public static double STEP_DEG = 90;
@@ -299,7 +301,8 @@ public class Indexer {
                 runToPosition = false;          // drive() sets the target, then RUN_TO_POSITION, then POWER
                 targetSent = Integer.MIN_VALUE;
                 powerSent = Double.NaN;
-                event = String.format(Locale.US, "indexer fast open: %.0f deg after %.0f ms, position control to %.0f",
+                event = String.format(Locale.US, "indexer fast open (power %.2f until %.0f deg): %.0f deg after %.0f ms, position control to %.0f",
+                        FAST_OPEN_POWER, FAST_OPEN_UNTIL_DEG,
                         degrees, now - fastStartMs, OPEN_DEG);
             } else {
                 if (runToPosition) {
