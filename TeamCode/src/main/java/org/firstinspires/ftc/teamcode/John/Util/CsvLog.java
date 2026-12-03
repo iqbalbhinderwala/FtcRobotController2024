@@ -6,9 +6,13 @@ import java.io.BufferedWriter;
 import java.io.File;
 import java.io.FileWriter;
 import java.io.IOException;
+import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.text.SimpleDateFormat;
 import java.util.Date;
 import java.util.Locale;
+import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.TimeUnit;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -32,6 +36,12 @@ import java.util.regex.Pattern;
  * already in the folder, so sorting the file names puts the runs in order and the last is the latest.
  *
  * Logging never throws: if the file cannot be written, the OpMode keeps running and error() says why.
+ *
+ * Speed (2026-12-03): the loop only builds the line; a background thread writes it to the file and
+ * flushes (every FLUSH_EVERY_ROWS rows, and whenever it has nothing to write for IDLE_FLUSH_MS), so a
+ * flush to flash never stalls the loop. Every row is kept, in order; close() writes what is left. Numbers
+ * are formatted by hand (same text as String.format "%.3f" / "%.5f"): String.format took ~1-1.5 ms of
+ * each 16-28 ms TeleOp loop (loop profiler, "log" part, 2026-12-02).
  */
 public class CsvLog {
 
@@ -41,12 +51,19 @@ public class CsvLog {
     public static final int FIRST_RUN = 3001;
 
     private static final int FLUSH_EVERY_ROWS = 25;
+    private static final long IDLE_FLUSH_MS = 200;
+    private static final long CLOSE_WAIT_MS = 2000;
+    /** Queue markers (compared by identity). */
+    private static final String FLUSH = new String("<flush>");
+    private static final String CLOSE = new String("<close>");
     private static final Pattern RUN_NUMBER = Pattern.compile("^r(\\d+)_");
 
     private BufferedWriter writer;
     private String fileName = "";
-    private String error = "";
-    private int rows = 0;
+    private volatile String error = "";
+    private final LinkedBlockingQueue<String> queue = new LinkedBlockingQueue<>();
+    private Thread thread;
+    private volatile boolean open;
 
     public CsvLog(String name, String header) {
         this(name, header, nextRunNumber());
@@ -64,9 +81,51 @@ public class CsvLog {
             writer = new BufferedWriter(new FileWriter(new File(dir, fileName)));
             writer.write(header);
             writer.newLine();
+            open = true;
+            thread = new Thread(this::writeLoop, "CsvLog " + fileName);
+            thread.setDaemon(true);
+            thread.start();
         } catch (IOException e) {
             writer = null;
             error = e.getMessage();
+        }
+    }
+
+    /** The background writer: lines in order, flushed every FLUSH_EVERY_ROWS rows and when idle. */
+    private void writeLoop() {
+        int unflushed = 0;
+        try {
+            while (true) {
+                String line = queue.poll(IDLE_FLUSH_MS, TimeUnit.MILLISECONDS);
+                if (line == null || line == FLUSH) {
+                    if (unflushed > 0) {
+                        writer.flush();
+                        unflushed = 0;
+                    }
+                    continue;
+                }
+                if (line == CLOSE) {
+                    break;
+                }
+                writer.write(line);
+                writer.newLine();
+                if (++unflushed >= FLUSH_EVERY_ROWS) {
+                    writer.flush();
+                    unflushed = 0;
+                }
+            }
+        } catch (IOException e) {
+            error = e.getMessage();
+            open = false;
+            queue.clear();
+        } catch (InterruptedException e) {
+            // close() timed out: write nothing more
+        } finally {
+            try {
+                writer.close();
+            } catch (IOException e) {
+                if (error.isEmpty()) error = e.getMessage();
+            }
         }
     }
 
@@ -96,57 +155,91 @@ public class CsvLog {
 
     /** Writes one row; values are joined with commas (numbers use '.' decimals). */
     public void row(Object... values) {
-        if (writer == null) {
+        if (!open) {
             return;
         }
-        StringBuilder line = new StringBuilder();
+        StringBuilder line = new StringBuilder(16 * values.length);
         for (int i = 0; i < values.length; i++) {
             if (i > 0) line.append(',');
             Object v = values[i];
             if (v instanceof Double) {
                 // 3 decimals, but small values (gains, coefficients) keep 5 so they are not rounded away
                 double d = (Double) v;
-                line.append(String.format(Locale.US, d != 0 && Math.abs(d) < 0.1 ? "%.5f" : "%.3f", d));
+                appendFixed(line, d, d != 0 && Math.abs(d) < 0.1 ? 5 : 3);
             } else if (v != null) {
                 // Keep the CSV simple: no commas or newlines inside a value
                 line.append(v.toString().replace(',', ';').replace('\n', ' '));
             }
         }
-        try {
-            writer.write(line.toString());
-            writer.newLine();
-            if (++rows % FLUSH_EVERY_ROWS == 0) {
-                writer.flush();
+        queue.add(line.toString());
+    }
+
+    private static final double[] POW10 = {1, 10, 100, 1e3, 1e4, 1e5};
+
+    /**
+     * Appends d with the given decimals, exactly as String.format(Locale.US, "%.Nf", d) would (half-up
+     * rounding of the double's shortest decimal digits; NaN, Infinity, "-0.000" included). The fast path is plain
+     * arithmetic; values that are too large or lie within a hair of a rounding tie go through BigDecimal.
+     */
+    static void appendFixed(StringBuilder sb, double d, int decimals) {
+        if (Double.isNaN(d)) {
+            sb.append("NaN");
+            return;
+        }
+        if (Double.isInfinite(d)) {
+            sb.append(d > 0 ? "Infinity" : "-Infinity");
+            return;
+        }
+        boolean negative = d < 0 || (d == 0 && 1 / d < 0);
+        double a = Math.abs(d);
+        double scaled = a * POW10[decimals];
+        long units;
+        double frac = scaled - Math.floor(scaled);
+        if (scaled < 1e15 && Math.abs(frac - 0.5) > 1e-6) {
+            units = (long) Math.floor(scaled + 0.5);
+        } else {
+            // Formatter rounds the double's shortest decimal digits (Double.toString), half up
+            BigDecimal bd = new BigDecimal(Double.toString(a)).setScale(decimals, RoundingMode.HALF_UP);
+            if (bd.precision() > 17) {
+                sb.append(String.format(Locale.US, "%." + decimals + "f", d));
+                return;
             }
-        } catch (IOException e) {
-            error = e.getMessage();
-            close();
+            units = bd.unscaledValue().longValue();
+        }
+        if (negative) sb.append('-');
+        long pow = (long) POW10[decimals];
+        sb.append(units / pow);
+        if (decimals > 0) {
+            sb.append('.');
+            String f = Long.toString(units % pow);
+            for (int i = f.length(); i < decimals; i++) sb.append('0');
+            sb.append(f);
         }
     }
 
     /** Writes the buffered rows to storage now (for logs that must survive the app being killed). */
     public void flush() {
-        if (writer == null) {
-            return;
-        }
-        try {
-            writer.flush();
-        } catch (IOException e) {
-            error = e.getMessage();
-            close();
+        if (open) {
+            queue.add(FLUSH);
         }
     }
 
+    /** Writes every row still queued, then closes the file (waits up to CLOSE_WAIT_MS). */
     public void close() {
-        if (writer == null) {
+        if (!open) {
             return;
         }
+        open = false;
+        queue.add(CLOSE);
         try {
-            writer.close();
-        } catch (IOException e) {
-            error = e.getMessage();
+            thread.join(CLOSE_WAIT_MS);
+            if (thread.isAlive()) {
+                thread.interrupt();
+                error = "log not finished after " + CLOSE_WAIT_MS + " ms";
+            }
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
         }
-        writer = null;
     }
 
     public String fileName() {
