@@ -125,7 +125,13 @@ public class Flywheel {
      * John v2: 25 (v1 10), so an overshoot or a slow drift comes back faster; with only F and P 10 a
      * spin-up overshoot of ~100 RPM took seconds to fade, and Shooter.FIRE_ABOVE_RPM now waits for it.
      */
-    public static double P = 10.0;   // back to 10 (2026-11-15): with 25 the first ball of a volley went long (r1149)
+    /**
+     * 60 (2026-12-02, Recovery Sweep r3107): back within 50 RPM of the target 183 ms after a 500 RPM drop
+     * (P 10: 624 ms), as fast as full-power recovery, overshoot at most +71 (full: up to +314), the same at
+     * 15 and 27 ms loops (the hub runs it), holding no shakier. v2 was 10: with 25 the first ball of a
+     * volley went long (r1149); check the first ball in the 3- / 4-ball trains.
+     */
+    public static double P = 60.0;
     /** Small: F does the holding; I only corrects slow drift (r0046: 0 / 0.5 / 1 all fine, 3 once overshot). */
     /**
      * John v2: 0. The calibration (r1057, no balls) picked 1.0, but in Auto r1061 / r1063 the I term
