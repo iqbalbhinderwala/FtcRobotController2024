@@ -164,19 +164,38 @@ public class Indexer {
     private double fastStartMs;
 
     /**
-     * The encoder was zeroed (closed) in this app session. The hub keeps counting between OpModes, so
-     * TeleOp after Auto goes on from Auto's zero instead of taking wherever Auto left the prong as
-     * closed. A restart of the Robot Controller app zeroes it again (put the prong vertical down
-     * before INIT). rezero() (Mechanism Test: Back) takes the current position as closed.
+     * The encoder is zeroed once per app session, at the first INIT (the prong must be closed, vertical
+     * down, then); every later OpMode keeps that zero (TeleOp goes on from Auto's, also after a restart
+     * mid-match). A restart of the Robot Controller app zeroes it again. rezero() (Mechanism Test: Back)
+     * takes the current position as closed. Open issue (2026-12-02): runs started 160-230 deg off and
+     * the prong swung at START (r3088-r3092, the Train Recorder after r3117); the first loop logs the
+     * count across OpModes ("indexer INIT: ...") to find out why.
      */
-    private static boolean zeroed;
+    private static boolean zeroedThisSession;
+    /**
+     * Root-causing the zero (open issue): the hub count of the last two reads of the previous OpMode (the
+     * very last one reads 0 during STOP) and when, so the next INIT can log how far the count moved
+     * in between, before anything resets it.
+     */
+    private static int prevRaw = Integer.MIN_VALUE, prevRaw2 = Integer.MIN_VALUE;
+    private static long prevRawAtMs;
+    private String startNote;
 
     public Indexer(HardwareMap hardwareMap) {
         motor = hardwareMap.get(DcMotorEx.class, "indexer");
         motor.setDirection(REVERSED ? DcMotorSimple.Direction.REVERSE : DcMotorSimple.Direction.FORWARD);
-        if (!zeroed || MODE == Mode.STEPS) {
-            motor.setMode(DcMotor.RunMode.STOP_AND_RESET_ENCODER);   // positions count from here
-            zeroed = true;
+        int initRaw = motor.getCurrentPosition();   // before any reset: how far the count moved since the last OpMode
+        boolean zeroNow = !zeroedThisSession || MODE == Mode.STEPS;
+        startNote = String.format(Locale.US, "indexer INIT: hub count %d (%.1f deg)%s; %s", initRaw,
+                initRaw / TICKS_PER_REV * 360.0,
+                prevRaw == Integer.MIN_VALUE ? ", first OpMode of this app session"
+                        : String.format(Locale.US, ", the last OpMode's last reads %d / %d (%.1f deg) %.1f s earlier",
+                        prevRaw2, prevRaw, prevRaw2 / TICKS_PER_REV * 360.0,
+                        (System.currentTimeMillis() - prevRawAtMs) / 1000.0),
+                zeroNow ? "zeroed here" : "zero kept from the session");
+        if (zeroNow) {
+            motor.setMode(DcMotor.RunMode.STOP_AND_RESET_ENCODER);   // positions count from here (closed)
+            zeroedThisSession = true;
         }
         motor.setTargetPosition(0);
         motor.setMode(DcMotor.RunMode.RUN_TO_POSITION);
@@ -192,7 +211,10 @@ public class Indexer {
         motor.setMode(DcMotor.RunMode.RUN_TO_POSITION);
         targetSent = 0;
         powerSent = Double.NaN;
-        zeroed = true;
+        zeroedThisSession = true;
+        prevRaw = 0;   // the next OpMode's INIT log compares with this zero
+        prevRaw2 = 0;
+        prevRawAtMs = System.currentTimeMillis();
         open = false;
         gateDeg = CLOSED_DEG;
         state = State.RUNNING;
@@ -282,6 +304,14 @@ public class Indexer {
         applyGains();
         lastAmps = Double.NaN;   // only read this loop while a step is under way
         lastRawTicks = motor.getCurrentPosition();
+        prevRaw2 = prevRaw;
+        prevRaw = lastRawTicks;
+        prevRawAtMs = System.currentTimeMillis();
+        if (startNote != null) {
+            // The first loop after START: the count at INIT and now (did it move during INIT?)
+            event = String.format(Locale.US, "%s; at START: hub count %d", startNote, lastRawTicks);
+            startNote = null;
+        }
         degrees = (lastRawTicks + offsetTicks) / TICKS_PER_REV * 360.0;
         double now = timer.milliseconds();
         int target = targetTicks();
@@ -447,6 +477,11 @@ public class Indexer {
     /** STEPS: steps so far; GATE: 1 while open, 0 while closed. */
     public int stepCount() {
         return MODE == Mode.GATE ? (open ? 1 : 0) : step;
+    }
+
+    /** Reads the angle now (one hub read), without driving the prong (Game Setup). */
+    public double readDegreesNow() {
+        return (motor.getCurrentPosition() + offsetTicks) / TICKS_PER_REV * 360.0;
     }
 
     /** Position read in the last update(). */

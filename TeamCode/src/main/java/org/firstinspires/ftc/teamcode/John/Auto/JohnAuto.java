@@ -355,6 +355,13 @@ public class JohnAuto extends LinearOpMode {
     public static double START_MAX_SPREAD_IN = 2.0;
     /** After this long in INIT, warn if the camera has not seen a HIVE tag. */
     public static double CAMERA_CHECK_S = 2.0;
+    /**
+     * At START the prong is closed (vertical, holding the preload). If the encoder reads it more than
+     * this far off, the count is wrong (open issue, 2026-12-02: counts 160-230 deg off after OpMode
+     * changes): trust the prong, zero here, log a WARNING with the reading. Below it: eyeballing at the
+     * zero, kept.
+     */
+    public static double START_PRONG_REZERO_DEG = 15.0;
 
     // ---- Looking at the HIVE after the GARDEN ----
     /**
@@ -525,6 +532,11 @@ public class JohnAuto extends LinearOpMode {
                 }
             }
             startFix.add(initFrame, wall.heading());
+            double prongDeg = shooter.indexer().readDegreesNow();
+            if (Math.abs(prongDeg) > START_PRONG_REZERO_DEG) {
+                telemetry.addLine(String.format(Locale.US, "!!! PRONG reads %.0f deg (closed = 0): it will be zeroed "
+                        + "at START (the preloaded prong is closed). Check it is vertical down.", prongDeg));
+            }
             String cameraWarning = cameraWarning(initTimer.seconds(), initFrames, initFramesWithTags);
             if (cameraWarning != null) {
                 telemetry.addLine("!!! " + cameraWarning);
@@ -591,6 +603,14 @@ public class JohnAuto extends LinearOpMode {
             // Started before CAMERA_CHECK_S of INIT (r3081: no tag all Auto, nothing said at the start)
             logEvent(String.format(Locale.US, "WARNING at START: the camera has seen no HIVE tag yet (%.1f s of INIT, "
                     + "%d frames)", initTimer.seconds(), initFrames));
+        }
+        double prongAtStart = shooter.indexer().readDegreesNow();
+        if (Math.abs(prongAtStart) > START_PRONG_REZERO_DEG) {
+            shooter.indexer().rezero();
+            logEvent(String.format(Locale.US, "WARNING at START: the prong encoder read %.1f deg with the prong closed "
+                    + "(preloaded): zeroed here", prongAtStart));
+        } else {
+            logEvent(String.format(Locale.US, "prong at START: %.1f deg (closed; zero kept)", prongAtStart));
         }
         logEvent("variant: " + VARIANT);
         logEvent(String.format(Locale.US, "start: %s %s at %s (%s), delay %.0f s", settings.alliance(), settings.tile(),
