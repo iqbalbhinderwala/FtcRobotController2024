@@ -173,8 +173,11 @@ public class Flywheel {
      * 0.975 (11-29, r3003) left the v3 build ~1.2% short: the trim settled at 1.00-1.02 from 2300 to 3300
      * (Mechanism Test r3036, 2026-11-30). The trim starts at 1.00 in every OpMode, so the first volley held
      * ~50 RPM low and Auto r3078 waited 2.4 s for it. 0.985 = 0.975 x the average trim, a hair under.
+     * 2026-12-02 (P60, Mechanism Test r3117): with 0.985 the trim settled at 0.98-0.99 at 2500-2700 (v3
+     * now shoots there), i.e. ~0.965-0.975 would have been right that day. The two days disagree by ~2%
+     * (battery, temperature): 0.975 is within ~1-1.5% of both, which the trim takes out in seconds.
      */
-    public static double FF_SCALE = 0.985;
+    public static double FF_SCALE = 0.975;
     /** Open-loop because the encoder read 0: back to velocity control once it reads more than this. */
     public static double ENCODER_BACK_RPM = 200;
     /** Holding trim on F (see the class comment). */
