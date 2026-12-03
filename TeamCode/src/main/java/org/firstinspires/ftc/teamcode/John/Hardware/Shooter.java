@@ -50,6 +50,11 @@ public class Shooter {
      */
     public static String RPM_DISTANCES_IN = "42,46,50,54,58,62,66";
     public static String RPM_VALUES = "2250,2225,2200,2250,2275,2350,2400";
+    /**
+     * John v3: the table above is v2's. Until v3 has its own (Shot Calibration), every table speed is
+     * this much higher (the user's estimate, 2026-12-02). Set 0 once RPM_VALUES holds v3 numbers.
+     */
+    public static double RPM_TABLE_OFFSET = 300;
     public static double FIRE_TOLERANCE_NEAR_RPM = 100;
     public static double FIRE_TOLERANCE_FAR_RPM = 50;
     /**
@@ -429,8 +434,12 @@ public class Shooter {
                 Double.isNaN(distance) || rpmInRange(distance) ? "" : " (distance outside the tested range)");
     }
 
-    /** Flywheel RPM for a distance: linear between the table points, clamped at its ends. */
+    /** Flywheel RPM for a distance: linear between the table points, clamped at its ends, + RPM_TABLE_OFFSET. */
     public static double rpmFor(double distance) {
+        return tableRpm(distance) + RPM_TABLE_OFFSET;
+    }
+
+    private static double tableRpm(double distance) {
         double[] d = parse(RPM_DISTANCES_IN);
         double[] r = parse(RPM_VALUES);
         int n = Math.min(d.length, r.length);
