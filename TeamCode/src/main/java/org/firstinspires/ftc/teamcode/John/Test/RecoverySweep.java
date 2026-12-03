@@ -33,12 +33,17 @@ import java.util.Map;
  * practice pulses ("cal" rows, not in the averages) come first at each target; it keeps learning during
  * the sweep (the battery drains). Trials whose drop is off by more than DROP_TOL_RPM are logged
  * (drop_ok = 0) but left out of the averages. Per trial:
- * the bottom, the time from the bottom back within BACK_RPM, the overshoot, and the speed 125 and 200 ms
- * after the bottom (the next ball comes 175-350 ms after the last: 4-ball trains need ~125 ms).
+ * the bottom, the time from the bottom back within BACK_RPM, the overshoot, the speed 125 and 200 ms
+ * after the bottom (the next ball comes 175-350 ms after the last: 4-ball trains need ~125 ms), and the
+ * time until it stays within SETTLED_WIDE_RPM / SETTLED_TIGHT_RPM (one reading step) of the target for
+ * good: none (never) if it was still outside SETTLED_HOLD_MS before the end of OBSERVE_MS. 2026-12-02
+ * (r3107 / r3116): P60 is back within 60 RPM in ~200 ms but one step high (+57) until ~360 ms; full and
+ * partial power overshoot and often never settled (they handed back to hub P 10 then).
  *
  * Candidates (CANDIDATES, ';'-separated): "hub P<p>" = the hub's speed control with velocity P = p (the
  * hub runs it at ~1 kHz, no loop or reading delay); "full m<margin>" = Flywheel.RECOVERY FULL with
- * CUT_MARGIN_RPM = margin; "partial <extra>" = RECOVERY PARTIAL with PARTIAL_EXTRA_POWER = extra. Every
+ * CUT_MARGIN_RPM = margin; "partial <extra>" = RECOVERY PARTIAL with PARTIAL_EXTRA_POWER = extra. Full and
+ * partial take an optional " P<p>": the hub P that takes over after the cut (else Flywheel.P). Every
  * candidate runs REPEATS times for each target (TARGETS) and loop time (SIM_LOOPS_MS); the order is
  * interleaved so a battery that drains affects all alike. The Flywheel settings are put back at the end.
  *
@@ -51,8 +56,10 @@ import java.util.Map;
 @TeleOp(name = "[John] Recovery Sweep", group = "JohnTest")
 public class RecoverySweep extends LinearOpMode {
 
-    public static String TARGETS = "2300,2800";
-    public static String CANDIDATES = "hub P10;hub P20;hub P30;hub P45;hub P60;full m0;full m50;full m100;partial 0.25;partial 0.45";
+    /** v3 shoots 2500-2700 (the v2 table + 300); 2026-12-02 compared 2300 / 2800. */
+    public static String TARGETS = "2600,2800";
+    /** 2026-12-03: P between 45 and 60, and full / partial with P 60 behind them (they had P 10 before). */
+    public static String CANDIDATES = "hub P45;hub P50;hub P55;hub P60;full m50 P60;partial 0.25 P60";
     public static String SIM_LOOPS_MS = "15,27";
     public static int REPEATS = 5;
     /** Spin up and hold this long before the first trial at a target, and between trials. */
@@ -60,8 +67,11 @@ public class RecoverySweep extends LinearOpMode {
     public static double SETTLE_MS = 1200;
     /** The simulated ball: reverse power for a learned time, for a drop of DROP_RPM. */
     public static double DROP_RPM = 500;
-    /** Readings move in ~43 RPM steps at 2300 (one step either way is in). */
-    public static double DROP_TOL_RPM = 80;
+    /**
+     * 150 (was 80): even timed, the drops spread 250-750 RPM (r3116) and +-80 kept only 37%; the
+     * 12-02 analysis used 350-700, and the ranking held. Open issue: make the drop even.
+     */
+    public static double DROP_TOL_RPM = 150;
     /** Practice pulses at each target before its trials, and how much of each drop error to correct. */
     public static int CAL_PULSES = 5;
     public static double PULSE_LEARN = 0.7;
@@ -75,12 +85,18 @@ public class RecoverySweep extends LinearOpMode {
     public static double OBSERVE_MS = 900;
     /** "Back" = within this of the target. */
     public static double BACK_RPM = 50;
+    /** "Settled" = stays within this of the target to the end (wide: ~2%; tight: one ~43 RPM reading step). */
+    public static double SETTLED_WIDE_RPM = 60;
+    public static double SETTLED_TIGHT_RPM = 43;
+    /** ... and was inside for at least this long before OBSERVE_MS ends (else it never settled). */
+    public static double SETTLED_HOLD_MS = 200;
 
     private enum Phase { IDLE, SETTLE, PULSE, OBSERVE }
 
     private static final String LOG_HEADER = "t_s,trial,candidate,target,sim_loop_ms,phase,rpm,mode,power,gain_rpm_s,cut_rpm,voltage";
     private static final String RESULT_HEADER = "trial,candidate,target,sim_loop_ms,repeat,voltage,bottom_rpm,drop_rpm,"
-            + "bottom_ms_after_release,back_ms,overshoot_rpm,rpm_at_125ms,rpm_at_200ms,trim,pulse_ms,drop_ok";
+            + "bottom_ms_after_release,back_ms,overshoot_rpm,rpm_at_125ms,rpm_at_200ms,trim,pulse_ms,drop_ok,"
+            + "settled60_ms,settled43_ms";
 
     private static final class Trial {
         final String candidate;
@@ -97,8 +113,8 @@ public class RecoverySweep extends LinearOpMode {
 
     /** Running averages per candidate x target x loop, for the screen. */
     private static final class Stats {
-        int n, backN, rejected;
-        double backMs, overshoot, at125, at200;
+        int n, backN, rejected, wideN, wideNever, tightN, tightNever;
+        double backMs, overshoot, at125, at200, wideMs, tightMs;
     }
 
     @Override
@@ -149,6 +165,7 @@ public class RecoverySweep extends LinearOpMode {
         int at = 0;
         double lastTarget = Double.NaN;
         // Per trial
+        double lastOutWideMs = 0, lastOutTightMs = 0;   // the last reading outside each band (from the bottom on)
         double releaseMs = 0, bottomRpm = 0, bottomMs = 0, peakAfterBottom = 0, backMs = -1, at125 = Double.NaN,
                 at200 = Double.NaN;
 
@@ -198,6 +215,8 @@ public class RecoverySweep extends LinearOpMode {
                     backMs = -1;
                     at125 = Double.NaN;
                     at200 = Double.NaN;
+                    lastOutWideMs = 0;
+                    lastOutTightMs = 0;
                     controlTimer.reset();
                     flywheel.update();
                 }
@@ -223,6 +242,12 @@ public class RecoverySweep extends LinearOpMode {
                     at200 = Double.NaN;
                 }
                 peakAfterBottom = Math.max(peakAfterBottom, rpm);
+                if (Math.abs(rpm - tr.target) > SETTLED_WIDE_RPM) {
+                    lastOutWideMs = nowMs;
+                }
+                if (Math.abs(rpm - tr.target) > SETTLED_TIGHT_RPM) {
+                    lastOutTightMs = nowMs;
+                }
                 if (backMs < 0 && rpm >= tr.target - BACK_RPM) {
                     backMs = nowMs - bottomMs;
                 }
@@ -236,12 +261,16 @@ public class RecoverySweep extends LinearOpMode {
                     double overshoot = peakAfterBottom - tr.target;
                     double drop = tr.target - bottomRpm;
                     boolean dropOk = Math.abs(drop - DROP_RPM) <= DROP_TOL_RPM;
+                    Double settledWide = nowMs - lastOutWideMs >= SETTLED_HOLD_MS
+                            ? Math.max(0.0, lastOutWideMs - bottomMs) : null;
+                    Double settledTight = nowMs - lastOutTightMs >= SETTLED_HOLD_MS
+                            ? Math.max(0.0, lastOutTightMs - bottomMs) : null;
                     // Learn: a drop too deep -> a shorter pulse next time (and the other way)
                     pulseMs.put(tr.target, Math.max(PULSE_MIN_MS, Math.min(PULSE_MAX_MS,
                             pulseMs.get(tr.target) + PULSE_LEARN * (DROP_RPM - drop) / PULSE_DECEL_RPM_PER_MS)));
                     results.row(at + 1, tr.candidate, tr.target, tr.loopMs, tr.repeat, flywheel.voltage(), bottomRpm,
                             drop, bottomMs - releaseMs, backMs < 0 ? null : backMs, overshoot, at125, at200,
-                            flywheel.trim(), pulseUsedMs, dropOk ? 1 : 0);
+                            flywheel.trim(), pulseUsedMs, dropOk ? 1 : 0, settledWide, settledTight);
                     results.flush();
                     String key = String.format(Locale.US, "%-12s %4.0f %2.0f ms", tr.candidate, tr.target, tr.loopMs);
                     Stats st = stats.computeIfAbsent(key, k -> new Stats());
@@ -264,6 +293,18 @@ public class RecoverySweep extends LinearOpMode {
                         st.backMs += backMs;
                     }
                     st.overshoot += overshoot;
+                    if (settledWide != null) {
+                        st.wideN++;
+                        st.wideMs += settledWide;
+                    } else {
+                        st.wideNever++;
+                    }
+                    if (settledTight != null) {
+                        st.tightN++;
+                        st.tightMs += settledTight;
+                    } else {
+                        st.tightNever++;
+                    }
                     st.at125 += at125 - tr.target;
                     st.at200 += at200 - tr.target;
                     at++;
@@ -321,6 +362,10 @@ public class RecoverySweep extends LinearOpMode {
             default:
                 break;
         }
+        // "full m50 P60": the hub P that takes over after the cut
+        if (w.length > 2 && w[2].startsWith("P")) {
+            Flywheel.P = Double.parseDouble(w[2].substring(1));
+        }
     }
 
     private static void restore(Flywheel.Recovery recovery, double p, double margin, double extra) {
@@ -330,8 +375,12 @@ public class RecoverySweep extends LinearOpMode {
         Flywheel.PARTIAL_EXTRA_POWER = extra;
     }
 
+    private static String settled(double sumMs, int n, int never) {
+        return (n > 0 ? String.format(Locale.US, "%.0f", sumMs / n) : "-") + (never > 0 ? " (" + never + " never)" : "");
+    }
+
     private void showStats(Map<String, Stats> stats) {
-        telemetry.addLine("candidate  target loop: back ms | overshoot | at 125 / 200 ms");
+        telemetry.addLine("candidate  target loop: back ms | settled +-60 / +-43 ms (never) | overshoot | at 125 / 200 ms");
         for (Map.Entry<String, Stats> e : stats.entrySet()) {
             Stats s = e.getValue();
             if (e.getKey().startsWith("cal")) {
@@ -342,9 +391,11 @@ public class RecoverySweep extends LinearOpMode {
                 telemetry.addLine(e.getKey() + ": " + s.rejected + " drops off size, none kept yet");
                 continue;
             }
-            telemetry.addLine(String.format(Locale.US, "%s: %s | %+.0f | %+.0f / %+.0f%s", e.getKey(),
-                    s.backN > 0 ? String.format(Locale.US, "%.0f", s.backMs / s.backN) : "-", s.overshoot / s.n,
-                    s.at125 / s.n, s.at200 / s.n, s.rejected > 0 ? " (" + s.rejected + " off-size)" : ""));
+            telemetry.addLine(String.format(Locale.US, "%s: %s | %s / %s | %+.0f | %+.0f / %+.0f%s", e.getKey(),
+                    s.backN > 0 ? String.format(Locale.US, "%.0f", s.backMs / s.backN) : "-",
+                    settled(s.wideMs, s.wideN, s.wideNever), settled(s.tightMs, s.tightN, s.tightNever),
+                    s.overshoot / s.n, s.at125 / s.n, s.at200 / s.n,
+                    s.rejected > 0 ? " (" + s.rejected + " off-size)" : ""));
         }
     }
 }
