@@ -26,9 +26,10 @@ import java.util.Map;
  * TeleOp), then a short reverse-power pulse pulls it DROP_RPM below, like a ball (a ball drops it
  * 430-560 RPM within ~50 ms), and the candidate recovers while every reading is logged.
  *
- * The pulse tunes itself: the speed reading lags 40-50 ms, so stopping the pulse when the reading shows
- * DROP_RPM would overshoot. The pulse stops earlier, by an amount learned per target: after every pulse
- * the real drop (target - bottom) moves that stopping point by PULSE_LEARN x the error. CAL_PULSES
+ * The pulse is timed, and its length tunes itself per target: after every pulse the real drop (target -
+ * bottom) changes the length by PULSE_LEARN x the error / PULSE_DECEL_RPM_PER_MS. (2026-12-02, r3099: a
+ * pulse that stopped when the reading showed the drop missed 500 +-60 on 71% of the trials: the reading
+ * lags ~45 ms and moves in ~43 RPM steps, so the pulse ran 35-75 ms at random, at ~14 RPM lost per ms.) CAL_PULSES
  * practice pulses ("cal" rows, not in the averages) come first at each target; it keeps learning during
  * the sweep (the battery drains). Trials whose drop is off by more than DROP_TOL_RPM are logged
  * (drop_ok = 0) but left out of the averages. Per trial:
@@ -57,14 +58,19 @@ public class RecoverySweep extends LinearOpMode {
     /** Spin up and hold this long before the first trial at a target, and between trials. */
     public static double SPINUP_MS = 3000;
     public static double SETTLE_MS = 1200;
-    /** The simulated ball: reverse power until this far below the target (or PULSE_MAX_MS). */
+    /** The simulated ball: reverse power for a learned time, for a drop of DROP_RPM. */
     public static double DROP_RPM = 500;
-    public static double DROP_TOL_RPM = 60;
+    /** Readings move in ~43 RPM steps at 2300 (one step either way is in). */
+    public static double DROP_TOL_RPM = 80;
     /** Practice pulses at each target before its trials, and how much of each drop error to correct. */
     public static int CAL_PULSES = 5;
-    public static double PULSE_LEARN = 0.8;
+    public static double PULSE_LEARN = 0.7;
     public static double PULSE_POWER = -0.6;
-    public static double PULSE_MAX_MS = 150;
+    /** The first pulse length, and how fast the pulse slows the flywheel (r3098: ~14 RPM per ms). */
+    public static double PULSE_START_MS = 30;
+    public static double PULSE_DECEL_RPM_PER_MS = 14;
+    public static double PULSE_MIN_MS = 10;
+    public static double PULSE_MAX_MS = 120;
     /** Watch the recovery this long after the pulse. */
     public static double OBSERVE_MS = 900;
     /** "Back" = within this of the target. */
@@ -74,7 +80,7 @@ public class RecoverySweep extends LinearOpMode {
 
     private static final String LOG_HEADER = "t_s,trial,candidate,target,sim_loop_ms,phase,rpm,mode,power,gain_rpm_s,cut_rpm,voltage";
     private static final String RESULT_HEADER = "trial,candidate,target,sim_loop_ms,repeat,voltage,bottom_rpm,drop_rpm,"
-            + "bottom_ms_after_release,back_ms,overshoot_rpm,rpm_at_125ms,rpm_at_200ms,trim,pulse_stop_below,drop_ok";
+            + "bottom_ms_after_release,back_ms,overshoot_rpm,rpm_at_125ms,rpm_at_200ms,trim,pulse_ms,drop_ok";
 
     private static final class Trial {
         final String candidate;
@@ -133,7 +139,8 @@ public class RecoverySweep extends LinearOpMode {
         CsvLog log = new CsvLog("john_recovery", LOG_HEADER);
         CsvLog results = new CsvLog("john_recovery_results", RESULT_HEADER);
         Map<String, Stats> stats = new LinkedHashMap<>();
-        Map<Double, Double> stopBelow = new LinkedHashMap<>();   // per target: stop the pulse this far below
+        Map<Double, Double> pulseMs = new LinkedHashMap<>();   // per target: the learned pulse length
+        double pulseUsedMs = 0;
         ElapsedTime clock = new ElapsedTime();
         ElapsedTime phaseTimer = new ElapsedTime();
         ElapsedTime controlTimer = new ElapsedTime();
@@ -179,8 +186,8 @@ public class RecoverySweep extends LinearOpMode {
             if (phase == Phase.PULSE) {
                 flywheel.setManualPower(PULSE_POWER);
                 flywheel.update();
-                double stop = stopBelow.computeIfAbsent(tr.target, k -> DROP_RPM * 0.6);
-                if (rpm <= tr.target - stop || nowMs >= PULSE_MAX_MS) {
+                pulseUsedMs = pulseMs.computeIfAbsent(tr.target, k -> PULSE_START_MS);
+                if (nowMs >= pulseUsedMs) {
                     flywheel.setManualPower(null);
                     phase = Phase.OBSERVE;
                     phaseTimer.reset();
@@ -229,12 +236,12 @@ public class RecoverySweep extends LinearOpMode {
                     double overshoot = peakAfterBottom - tr.target;
                     double drop = tr.target - bottomRpm;
                     boolean dropOk = Math.abs(drop - DROP_RPM) <= DROP_TOL_RPM;
-                    double stopUsed = stopBelow.get(tr.target);
-                    // Learn: a drop too deep -> stop the pulse earlier next time (and the other way)
-                    stopBelow.put(tr.target, Math.max(50.0, Math.min(DROP_RPM, stopUsed + PULSE_LEARN * (DROP_RPM - drop))));
+                    // Learn: a drop too deep -> a shorter pulse next time (and the other way)
+                    pulseMs.put(tr.target, Math.max(PULSE_MIN_MS, Math.min(PULSE_MAX_MS,
+                            pulseMs.get(tr.target) + PULSE_LEARN * (DROP_RPM - drop) / PULSE_DECEL_RPM_PER_MS)));
                     results.row(at + 1, tr.candidate, tr.target, tr.loopMs, tr.repeat, flywheel.voltage(), bottomRpm,
                             drop, bottomMs - releaseMs, backMs < 0 ? null : backMs, overshoot, at125, at200,
-                            flywheel.trim(), stopUsed, dropOk ? 1 : 0);
+                            flywheel.trim(), pulseUsedMs, dropOk ? 1 : 0);
                     results.flush();
                     String key = String.format(Locale.US, "%-12s %4.0f %2.0f ms", tr.candidate, tr.target, tr.loopMs);
                     Stats st = stats.computeIfAbsent(key, k -> new Stats());
@@ -277,8 +284,8 @@ public class RecoverySweep extends LinearOpMode {
             if (clock.milliseconds() % 200 < 20) {
                 telemetry.addLine(String.format(Locale.US, "Trial %d / %d: %s at %.0f, loop %.0f ms (%s)", at + 1,
                         trials.size(), tr.candidate, tr.target, tr.loopMs, phase));
-                telemetry.addLine(String.format(Locale.US, "%.0f RPM, %s, %.1f V; pulse stops %.0f below", rpm,
-                        flywheel.mode(), flywheel.voltage(), stopBelow.getOrDefault(tr.target, DROP_RPM * 0.6)));
+                telemetry.addLine(String.format(Locale.US, "%.0f RPM, %s, %.1f V; pulse %.0f ms", rpm,
+                        flywheel.mode(), flywheel.voltage(), pulseMs.getOrDefault(tr.target, PULSE_START_MS)));
                 showStats(stats);
                 telemetry.update();
             }
