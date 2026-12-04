@@ -7,9 +7,12 @@ import com.acmerobotics.dashboard.FtcDashboard;
 import com.acmerobotics.dashboard.config.Config;
 import com.acmerobotics.dashboard.telemetry.MultipleTelemetry;
 import com.pedropathing.algorithm.Foresight;
+import com.pedropathing.algorithm.ForesightConfig;
 import com.pedropathing.drivetrain.DrivePowers;
 import com.pedropathing.follower.Follower;
 import com.pedropathing.math.Pose;
+import com.pedropathing.math.Vector2D;
+import com.pedropathing.revhub.drivetrains.Mecanum;
 import com.pedropathing.paths.Path;
 import com.qualcomm.robotcore.eventloop.opmode.LinearOpMode;
 import com.qualcomm.robotcore.eventloop.opmode.TeleOp;
@@ -24,6 +27,8 @@ import org.firstinspires.ftc.teamcode.John.Pedro.OdometryWatchdog;
 import org.firstinspires.ftc.teamcode.John.ShootingZone;
 import org.firstinspires.ftc.teamcode.John.Util.CsvLog;
 import org.firstinspires.ftc.teamcode.John.Util.HubReads;
+import org.firstinspires.ftc.teamcode.John.Vision.HiveCamera;
+import org.firstinspires.ftc.teamcode.John.Vision.TagLocalizer;
 
 import java.util.ArrayDeque;
 import java.util.LinkedHashMap;
@@ -60,17 +65,34 @@ import java.util.Map;
  *
  * GAIN_SETS: ';'-separated; each set is "base" or space-separated changes to the current JohnTuning
  * values: fpL / fpS = FORWARD_P_LARGE / SMALL, spL / spS = STRAFE_P_LARGE / SMALL, hK = HEADING_KP, e.g.
- * "spL2.0 fpL0.45". Spins are scored on the turn: turn-power wobble and turn-rate wobble (deg/s).
+ * "spL2.0 fpL0.45"; "v50" caps the scored paths (forward, strafe, strafe_turn, diagonal) at 50 in/s
+ * (not the spins or the open-loop runs). Each repeat runs every set, in the listed order on odd repeats
+ * and reversed on even ones, so the battery draining does not favor the sets that run first. Spins are
+ * scored on the turn: turn-power wobble and turn-rate wobble (deg/s). (A strafe dead-zone offset was
+ * tried 2026-12-03, r3330: it buzzed, 87 power jumps/s forward and 131/s holding against 8 and 22, so
+ * it was removed.)
  * A label may come first: "soft: spL2.0 fpL0.45". The current JohnTuning values are not changed.
  *
- * gamepad1: A start / pause between legs, B stop. Logs: r<run>_john_shake_<time>.csv (every loop),
+ * CAMERA FIX (2026-12-03: over ~70 full-speed legs the odometry drifted and John crept toward the HIVE,
+ * which the fence cannot see): HOME is next to C1, facing the HIVE as at the start, and before every leg
+ * John stops there and reads the HIVE tags (median over up to FIX_READINGS tag readings in FIX_S, with
+ * the Pinpoint heading). With at least FIX_MIN_READINGS the pose is reset to the camera's x / y; a
+ * correction over FIX_MAX_IN stops the test (a wrong reading or a big slip: check John). Every fix is
+ * logged in r<run>_john_shake_fix_<time>.csv (the drift per leg) and shown on the Driver Station.
+ *
+ * gamepad1: X (during INIT) toggles "current values only": one set, JohnTuning as it is, instead of
+ * GAIN_SETS; A start / pause between legs, B stop. Logs: r<run>_john_shake_<time>.csv (every loop),
  * r<run>_john_shake_results_<time>.csv (one row per fast stretch).
  */
 @Config("JohnDriveShake")
 @TeleOp(name = "[John] Drive Shake Test", group = "JohnTest")
 public class DriveShakeTest extends LinearOpMode {
 
-    public static String GAIN_SETS = "base;spL2.0;fpL0.45;spL2.0 fpL0.45;spL1.2 fpL0.35;hK3.5";
+    /**
+     * 2026-12-03: gains did not stop the shake (r3283 / r3285 / r3310); the drive runs at its power limit,
+     * so the next question is a speed cap ("vNN": the scored paths at most NN in/s).
+     */
+    public static String GAIN_SETS = "base;v50";   // r3323 / r3327: v40 calm but slow; v50 the middle
     public static int REPEATS = 2;
     /** Open-loop runs: fixed power, this long, then coast to a stop. */
     public static double OPEN_POWER = 0.8;
@@ -81,7 +103,12 @@ public class DriveShakeTest extends LinearOpMode {
     public static double FAST_DPS = 90;
     public static double WOBBLE_WINDOW_MS = 100;
     public static double SETTLE_MS = 500;
-    public static double RETURN_IPS = 30;
+    /**
+     * Speed cap for the drives between legs (0 = none). 2026-12-03 r3320: a real 30 in/s cap left John
+     * standing at C1 (a capped Pedro path is driven by the coast feedforward alone, ~0.01 power per in/s,
+     * too little to start a strafe); until then the cap had been ignored and these drives ran 26-53 in/s.
+     */
+    public static double RETURN_IPS = 0;
     public static double PATH_TIMEOUT_S = 10;
 
     /**
@@ -92,10 +119,17 @@ public class DriveShakeTest extends LinearOpMode {
     public static double SAFE_EDGE_IN = 58.0;
     public static double MIN_Y_IN = -15.0;
     public static double HIVE_CLEAR_IN = 10.6;   // robot half width 8.6 + 2
+    /** Camera fix at HOME before every leg (see above). */
+    public static boolean CAMERA_FIX = true;
+    public static double FIX_S = 1.5;
+    public static int FIX_READINGS = 30;
+    public static int FIX_MIN_READINGS = 6;
+    public static double FIX_MAX_IN = 12;
 
     // Blue-side waypoints (FTC field coordinates; red = reflected through the field center). C1 (blue) is
     // (-62.4, 12) facing -y; the HIVE is 40 x 50 in at the center; y > 0 is the blue half.
-    private static final double[] HOME = {-52.0, 44.0};
+    // HOME: beside C1, facing -y like the start, so the camera sees the HIVE tags (the camera fix)
+    private static final double[] HOME = {-52.0, 14.0};
     private static final double[] LEFT = {-52.0, 44.0};
     private static final double[] RIGHT = {52.0, 44.0};
     // Diagonal beside the HIVE's corner, 55 in: crosses x = -30.6 (HIVE + fence) at y ~44 (fence at 35.6)
@@ -103,8 +137,27 @@ public class DriveShakeTest extends LinearOpMode {
     private static final double[] DIAG_B = {-20.0, 56.0};
 
     private Follower follower;
+    private ForesightConfig config;   // the follower's current config (speed caps must use it)
+    private Foresight algo;           // the follower's current controller (its per-loop report)
+
+    /**
+     * Pedro's own per-loop report (Foresight.debugData(), Mecanum.debug()), to tell what makes the wheel
+     * powers jump: braking = Foresight's brake mode; trans_err / head_err_pp its position / heading
+     * error; tan_speed / remaining along the path; ff_x / ff_y the feedforward toward the path (normal
+     * feedforward), head_ff the heading feedforward; tv_x / tv_y the position correction and dv_x /
+     * dv_y the whole drive vector it allocated (Pedro's frame), head_pwr the turn power; cmd_fwd /
+     * cmd_strafe / cmd_turn the robot-frame command before the wheel mix and power_scale how much the
+     * mix was scaled down to keep every wheel within 1 (below 1 = at the power limit).
+     */
+    private static final String PEDRO_HEADER = "braking,trans_err,head_err_pp,tan_speed,remaining,ff_x,ff_y,head_ff,"
+            + "tv_x,tv_y,dv_x,dv_y,head_pwr,cmd_fwd,cmd_strafe,cmd_turn,power_scale";
     private OdometryWatchdog watchdog;
     private HubReads hubs;
+    private HiveCamera camera;
+    private CsvLog fixLog;
+    private String lastFix = "no camera fix yet";
+    private int fixes, fixMisses;
+    private double fixMaxIn;
     private CsvLog log, results;
     private VoltageSensor battery;
     private boolean red;
@@ -112,6 +165,7 @@ public class DriveShakeTest extends LinearOpMode {
     private boolean fenced;   // the fence is on once John has reached HOME (C1 itself is at the edge)
     private boolean outside;
     private String setName = "init", leg = "init";
+    private double capIps;   // the current set's speed cap for the scored paths (0 = none)
     private final ElapsedTime clock = new ElapsedTime();
 
     /** Wobble of one fast stretch, built up reading by reading. */
@@ -136,19 +190,34 @@ public class DriveShakeTest extends LinearOpMode {
     public void runOpMode() {
         telemetry = new MultipleTelemetry(telemetry, FtcDashboard.getInstance().getTelemetry());
         hubs = new HubReads(hardwareMap);
-        follower = Constants.create(hardwareMap);
+        camera = new HiveCamera(hardwareMap);
+        // Keep the config the follower runs with: a speed cap (maxVelocityConstraint) only works with the
+        // follower's own config (2026-12-03 r3317: caps from a fresh Constants.foresightConfig() were
+        // ignored, so v60 / v50 / v40 and the 30 in/s returns all ran at full speed)
+        config = Constants.foresightConfig();
+        follower = Constants.create(hardwareMap, config);
+        algo = new Foresight(config);   // kept, for its per-loop report (PEDRO_HEADER)
+        follower.setAlgorithm(algo);
         watchdog = new OdometryWatchdog(hardwareMap, "shake");
         battery = hardwareMap.voltageSensor.iterator().next();
         AutoSettings settings = AutoSettings.loadFile();
         red = settings != null && settings.alliance() == AutoSettings.Alliance.RED;
         start = AutoSettings.startPose(red ? AutoSettings.Alliance.RED : AutoSettings.Alliance.BLUE,
                 AutoSettings.StartTile.C1);
+        boolean currentOnly = false;
         String[] sets = GAIN_SETS.split(";");
 
         while (opModeInInit()) {
+            if (gamepad1.xWasPressed()) {
+                currentOnly = !currentOnly;
+            }
+            sets = currentOnly ? new String[]{"base"} : GAIN_SETS.split(";");
             telemetry.addLine("Drive Shake Test: place John at C1 as in the autonomous (" + (red ? "RED" : "BLUE")
                     + " from Game Setup). No balls. It stays on the blue half + the C tiles, off the edges and clear of the HIVE; "
                     + "leaving that area cuts the power. Keep the strip above the HIVE clear.");
+            telemetry.addLine(currentOnly
+                    ? "X: CURRENT VALUES ONLY (JohnTuning as it is now). X again: the GAIN_SETS list."
+                    : "X: test only the current values (JohnTuning). Now: GAIN_SETS " + GAIN_SETS);
             telemetry.addLine(String.format(Locale.US, "%d gain sets x %d repeats, about %.0f min. A start / pause, B stop.",
                     sets.length, REPEATS, sets.length * REPEATS * 1.1));
             telemetry.update();
@@ -157,9 +226,11 @@ public class DriveShakeTest extends LinearOpMode {
             return;
         }
         log = new CsvLog("john_shake", "t_s,set,leg,x,y,h_deg,pod_x,pod_y,pp_vx,pp_vy,pp_w_dps,pp_loop_us,"
-                + DriveLog.HEADER + ",stretch");
+                + DriveLog.HEADER + ",stretch," + PEDRO_HEADER);
         results = new CsvLog("john_shake_results", "stretch,set,leg,repeat,t_start_s,dur_s,mean_speed,axis,"
                 + "cmd_wobble,speed_wobble,battery_v");   // speed in in/s, or deg/s for axis "turn"
+        fixLog = new CsvLog("john_shake_fix", "t_s,set,next_leg,repeat,odo_x,odo_y,h_deg,cam_x,cam_y,correction_in,"
+                + "readings,frames,y_spread,applied");
         follower.setPose(start);
         watchdog.poseSet();
         follower.update();
@@ -169,14 +240,17 @@ public class DriveShakeTest extends LinearOpMode {
 
         boolean running = false;
         outer:
-        for (String raw : sets) {
-            JohnGains g = parse(raw);
-            if (g == null) {
-                continue;
-            }
-            follower.setAlgorithm(new Foresight(Constants.foresightConfig(g)));
-            follower.hold(start);
-            for (int r = 1; r <= REPEATS; r++) {
+        for (int r = 1; r <= REPEATS; r++) {
+            for (int si = 0; si < sets.length; si++) {
+                String raw = sets[r % 2 == 1 ? si : sets.length - 1 - si];   // even repeats: reversed order
+                JohnGains g = parse(raw);
+                if (g == null) {
+                    continue;
+                }
+                config = Constants.foresightConfig(g);
+                algo = new Foresight(config);
+                follower.setAlgorithm(algo);
+                follower.hold(follower.pose());
                 for (String name : new String[]{"forward", "strafe", "strafe_turn", "diagonal", "spin", "open_forward",
                         "open_strafe"}) {
                     while (opModeIsActive() && !running) {
@@ -195,6 +269,10 @@ public class DriveShakeTest extends LinearOpMode {
                         if (!follow(route(follower.pose(), home, RETURN_IPS), 0)) break outer;
                         fenced = true;
                     }
+                    if (!cameraFix(name, r)) {
+                        follower.manual(DrivePowers.zero());
+                        break outer;
+                    }
                     leg = name;
                     if (!runLeg(name, r) || !driveBack()) {
                         follower.manual(DrivePowers.zero());
@@ -204,13 +282,17 @@ public class DriveShakeTest extends LinearOpMode {
                 }
             }
         }
-        follower.setAlgorithm(new Foresight(Constants.foresightConfig()));
+        config = Constants.foresightConfig();
+        algo = new Foresight(config);
+        follower.setAlgorithm(algo);
         follower.hold(follower.pose());
         if (outside) {
             telemetry.addLine("!!! STOPPED: John left the safe area (fence). Check where it is before driving.");
         }
         log.close();
         results.close();
+        fixLog.close();
+        camera.stop();
         while (opModeIsActive()) {
             loopOnce();
             telemetry.addLine("Done. Results: " + results.fileName());
@@ -223,6 +305,7 @@ public class DriveShakeTest extends LinearOpMode {
     private JohnGains parse(String raw) {
         String s = raw.trim();
         JohnGains g = JohnGains.current().copy();
+        double cap = 0;
         String label = s;
         int colon = s.indexOf(':');
         if (colon >= 0) {
@@ -237,12 +320,14 @@ public class DriveShakeTest extends LinearOpMode {
                 else if (w.startsWith("spL")) g.strafePLarge = Double.parseDouble(w.substring(3));
                 else if (w.startsWith("spS")) g.strafePSmall = Double.parseDouble(w.substring(3));
                 else if (w.startsWith("hK")) g.headingKp = Double.parseDouble(w.substring(2));
+                else if (w.startsWith("v")) cap = Double.parseDouble(w.substring(1));
                 else return null;
             }
         } catch (NumberFormatException e) {
             return null;
         }
         setName = label;
+        capIps = cap;
         return g;
     }
 
@@ -329,6 +414,9 @@ public class DriveShakeTest extends LinearOpMode {
     }
 
     private boolean follow(Path p, int repeat) {
+        if (repeat > 0 && capIps > 0) {
+            p = p.with(config.maxVelocityConstraint.at(capIps));
+        }
         follower.follow(p);
         ElapsedTime t = new ElapsedTime();
         while (opModeIsActive()) {
@@ -362,6 +450,62 @@ public class DriveShakeTest extends LinearOpMode {
         return opModeIsActive() && watchdog.ok();
     }
 
+    /**
+     * At HOME, holding still: the pose from the HIVE tags (Pinpoint heading). Resets x / y to it; false
+     * (stop) if the correction is over FIX_MAX_IN.
+     */
+    private boolean cameraFix(String next, int repeat) {
+        if (!CAMERA_FIX || !camera.available()) {
+            lastFix = camera.available() ? "off" : "NO CAMERA: " + camera.status();
+            return opModeIsActive();
+        }
+        String was = leg;
+        leg = "camera_fix";
+        TagLocalizer tags = new TagLocalizer(FIX_READINGS);
+        int frames = 0;
+        ElapsedTime t = new ElapsedTime();
+        while (opModeIsActive() && t.seconds() < FIX_S && tags.count() < FIX_READINGS) {
+            loopOnce();
+            if (outside) return false;
+            HiveCamera.Frame f = camera.poll();
+            if (f != null) {
+                frames++;
+                tags.add(f, follower.pose().heading());
+            }
+        }
+        leg = was;
+        Pose before = follower.pose();
+        double hDeg = Math.toDegrees(before.heading());
+        if (tags.count() < FIX_MIN_READINGS) {
+            fixMisses++;
+            lastFix = String.format(Locale.US, "NO TAG FIX before %s (%d readings, %d frames): odometry kept",
+                    next, tags.count(), frames);
+            fixLog.row(clock.seconds(), setName, next, repeat, before.x(), before.y(), hDeg, null, null, null,
+                    tags.count(), frames, null, 0);
+            return opModeIsActive();
+        }
+        double x = tags.x(), y = tags.y();
+        double d = Math.hypot(x - before.x(), y - before.y());
+        boolean apply = d <= FIX_MAX_IN;
+        fixLog.row(clock.seconds(), setName, next, repeat, before.x(), before.y(), hDeg, x, y, d,
+                tags.count(), frames, tags.ySpread(), apply ? 1 : 0);
+        fixLog.flush();
+        if (!apply) {
+            lastFix = String.format(Locale.US, "!!! STOPPED: the camera puts John %.1f in from the odometry (%.1f, %.1f) "
+                    + "vs (%.1f, %.1f): over FIX_MAX_IN %.0f. Check where he is.", d, x, y, before.x(), before.y(), FIX_MAX_IN);
+            return false;
+        }
+        Pose fixed = new Pose(x, y, before.heading());
+        follower.setPose(fixed);
+        watchdog.poseSet();
+        follower.hold(fixed);
+        fixes++;
+        fixMaxIn = Math.max(fixMaxIn, d);
+        lastFix = String.format(Locale.US, "before %s: moved %.1f in (%+.1f, %+.1f), %d readings", next, d,
+                x - before.x(), y - before.y(), tags.count());
+        return opModeIsActive();
+    }
+
     /** Back to HOME at RETURN_IPS (not scored: it is slower than FAST_IPS), then hold it. */
     private boolean driveBack() {
         String was = leg;
@@ -388,7 +532,7 @@ public class DriveShakeTest extends LinearOpMode {
             legs[i] = line(a, b).constant(b);
         }
         Path p = legs.length == 1 ? legs[0] : path(legs);
-        return ips > 0 ? p.with(Constants.foresightConfig().maxVelocityConstraint.at(ips)) : p;
+        return ips > 0 ? p.with(config.maxVelocityConstraint.at(ips)) : p;
     }
 
     private Pose at(double[] blue) {
@@ -399,6 +543,48 @@ public class DriveShakeTest extends LinearOpMode {
         loopOnce(0);
     }
 
+    /** The PEDRO_HEADER values for this loop (nulls where Pedro has nothing yet). */
+    private Object[] pedroReport() {
+        Object[] out = new Object[17];
+        try {
+            if (algo != null) {
+                Map<String, Object> d = algo.debugData();
+                out[0] = algo.isBraking() ? 1 : 0;
+                out[1] = d.get("translationalError");
+                out[2] = d.get("headingError");
+                out[3] = d.get("tangentialSpeed");
+                out[4] = d.get("remainingDistance");
+                putVector(out, 5, d.get("normalFeedforward"));
+                out[7] = d.get("headingFeedforward");
+                putVector(out, 8, d.get("translationalVector"));
+                putVector(out, 10, d.get("driveVector"));
+                out[12] = d.get("headingPower");
+            }
+        } catch (RuntimeException ignored) {
+            // before the first update some of it is not there yet
+        }
+        if (follower.drivetrain instanceof Mecanum) {
+            Map<String, Object> m = ((Mecanum) follower.drivetrain).debug();
+            out[13] = m.get("forward");
+            out[14] = m.get("strafe");
+            out[15] = m.get("turn");
+            out[16] = m.get("powerScale");
+        }
+        for (int i = 0; i < out.length; i++) {
+            if (out[i] instanceof Double) {
+                out[i] = Math.round((Double) out[i] * 10000.0) / 10000.0;
+            }
+        }
+        return out;
+    }
+
+    private static void putVector(Object[] out, int i, Object v) {
+        if (v instanceof Vector2D) {
+            out[i] = ((Vector2D) v).x();
+            out[i + 1] = ((Vector2D) v).y();
+        }
+    }
+
     /** One loop: update, log, and score fast stretches (repeat 0 = not scored). */
     private void loopOnce(int repeat) {
         hubs.clear();
@@ -407,6 +593,7 @@ public class DriveShakeTest extends LinearOpMode {
         Pose p = follower.pose();
         Object[] pods = watchdog.podReadings();
         Object[] drv = DriveLog.readings(follower);
+        Object[] pedro = pedroReport();
         double vx = num(pods[2]), vy = num(pods[3]), h = p.heading();
         double vFwd = vx * Math.cos(h) + vy * Math.sin(h), vLeft = -vx * Math.sin(h) + vy * Math.cos(h);
         double fl = num(drv[0]), fr = num(drv[1]), bl = num(drv[2]), br = num(drv[3]);
@@ -460,7 +647,9 @@ public class DriveShakeTest extends LinearOpMode {
         }
 
         log.row(clock.seconds(), setName, leg, p.x(), p.y(), Math.toDegrees(h), pods[0], pods[1], pods[2], pods[3],
-                pods[4], pods[5], drv[0], drv[1], drv[2], drv[3], drv[4], drv[5], current == null ? null : stretchNo);
+                pods[4], pods[5], drv[0], drv[1], drv[2], drv[3], drv[4], drv[5], current == null ? null : stretchNo,
+                pedro[0], pedro[1], pedro[2], pedro[3], pedro[4], pedro[5], pedro[6], pedro[7], pedro[8], pedro[9],
+                pedro[10], pedro[11], pedro[12], pedro[13], pedro[14], pedro[15], pedro[16]);
         if (nowMs % 250 < 25) {
             telemetry.addLine(String.format(Locale.US, "%s: %s, %.0f in/s; %s", setName, leg, speed, watchdog.state()));
             showScores();
@@ -488,6 +677,8 @@ public class DriveShakeTest extends LinearOpMode {
     }
 
     private void showScores() {
+        telemetry.addLine(String.format(Locale.US, "Camera fix: %s (%d fixes, %d without tags, largest %.1f in)",
+                lastFix, fixes, fixMisses, fixMaxIn));
         telemetry.addLine("set: power wobble | speed wobble in/s (fast stretches)");
         for (Map.Entry<String, Score> e : scores.entrySet()) {
             Score s = e.getValue();
