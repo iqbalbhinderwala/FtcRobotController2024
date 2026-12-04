@@ -92,9 +92,11 @@ public class Constants {
                 c.headingBrakeCoefficients.set(Vector2D.cartesian(g.headingBrakeA, g.headingBrakeB));
 
                 // Strafe: [John] Brake Calibration r1050 + r1051 (12 trials, fresh battery; the tuner
-                // gave 0.087859 / 0.0023155 with a stalled trial). Forward: tuner, to be measured.
-                c.linearBrakeCoefficients.set(Matrix.diag(0.179222, 0.081280));         // v1 0.152187, 0.119452
-                c.quadraticBrakeCoefficients.set(Matrix.diag(0.0022750, 0.0028440));    // v1 0.0014714, 0.0012325
+                // gave 0.087859 / 0.0023155 with a stalled trial). Forward: [John] Brake Calibration r3315
+                // (v3, 2026-12-03, 6 trials 28-73 in/s, slides 6.9-26.4 in); the tuner's 0.179222 /
+                // 0.0022750 predicted within ~1 in of it, so the braking shake is not from these.
+                c.linearBrakeCoefficients.set(Matrix.diag(0.211, 0.081280));            // v1 0.152187, 0.119452
+                c.quadraticBrakeCoefficients.set(Matrix.diag(0.00203, 0.0028440));      // v1 0.0014714, 0.0012325
 
                 c.maxAchievableForwardVelocity.set(73.234);   // v1 88.63
                 c.maxAchievableStrafeVelocity.set(51.489);    // v1 69.60
