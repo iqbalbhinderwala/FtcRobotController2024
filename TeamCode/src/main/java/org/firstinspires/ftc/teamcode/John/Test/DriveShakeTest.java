@@ -81,7 +81,8 @@ import java.util.Map;
  * logged in r<run>_john_shake_fix_<time>.csv (the drift per leg) and shown on the Driver Station.
  *
  * gamepad1: X (during INIT) toggles "current values only": one set, JohnTuning as it is, instead of
- * GAIN_SETS; A start / pause between legs, B stop. Logs: r<run>_john_shake_<time>.csv (every loop),
+ * GAIN_SETS; dpad left / right (INIT) picks all legs or one leg only, dpad up / down the repeats (1-9,
+ * starting at REPEATS), to keep the runs short while iterating; A start / pause between legs, B stop. Logs: r<run>_john_shake_<time>.csv (every loop),
  * r<run>_john_shake_results_<time>.csv (one row per fast stretch).
  */
 @Config("JohnDriveShake")
@@ -165,7 +166,10 @@ public class DriveShakeTest extends LinearOpMode {
     private boolean fenced;   // the fence is on once John has reached HOME (C1 itself is at the edge)
     private boolean outside;
     private String setName = "init", leg = "init";
-    private double capIps;   // the current set's speed cap for the scored paths (0 = none)
+    private double capIps;
+    private static final String[] ALL_LEGS = {"forward", "strafe", "strafe_turn", "diagonal", "spin", "open_forward",
+            "open_strafe"};
+    private String[] legs = ALL_LEGS;   // the current set's speed cap for the scored paths (0 = none)
     private final ElapsedTime clock = new ElapsedTime();
 
     /** Wobble of one fast stretch, built up reading by reading. */
@@ -207,10 +211,17 @@ public class DriveShakeTest extends LinearOpMode {
         boolean currentOnly = false;
         String[] sets = GAIN_SETS.split(";");
 
+        int legChoice = 0;   // 0 = every leg, else ALL_LEGS[legChoice - 1] only
+        int repeats = REPEATS;
         while (opModeInInit()) {
             if (gamepad1.xWasPressed()) {
                 currentOnly = !currentOnly;
             }
+            if (gamepad1.dpadRightWasPressed()) legChoice = (legChoice + 1) % (ALL_LEGS.length + 1);
+            if (gamepad1.dpadLeftWasPressed()) legChoice = (legChoice + ALL_LEGS.length) % (ALL_LEGS.length + 1);
+            if (gamepad1.dpadUpWasPressed()) repeats = Math.min(9, repeats + 1);
+            if (gamepad1.dpadDownWasPressed()) repeats = Math.max(1, repeats - 1);
+            legs = legChoice == 0 ? ALL_LEGS : new String[]{ALL_LEGS[legChoice - 1]};
             sets = currentOnly ? new String[]{"base"} : GAIN_SETS.split(";");
             telemetry.addLine("Drive Shake Test: place John at C1 as in the autonomous (" + (red ? "RED" : "BLUE")
                     + " from Game Setup). No balls. It stays on the blue half + the C tiles, off the edges and clear of the HIVE; "
@@ -218,8 +229,11 @@ public class DriveShakeTest extends LinearOpMode {
             telemetry.addLine(currentOnly
                     ? "X: CURRENT VALUES ONLY (JohnTuning as it is now). X again: the GAIN_SETS list."
                     : "X: test only the current values (JohnTuning). Now: GAIN_SETS " + GAIN_SETS);
-            telemetry.addLine(String.format(Locale.US, "%d gain sets x %d repeats, about %.0f min. A start / pause, B stop.",
-                    sets.length, REPEATS, sets.length * REPEATS * 1.1));
+            telemetry.addLine("dpad left / right: legs = " + (legChoice == 0 ? "ALL" : legs[0].toUpperCase(Locale.US) + " only")
+                    + "; dpad up / down: repeats = " + repeats);
+            telemetry.addLine(String.format(Locale.US, "%d gain set(s) x %d leg(s) x %d repeat(s), about %.1f min. "
+                    + "A start / pause, B stop.", sets.length, legs.length, repeats,
+                    sets.length * repeats * legs.length * 0.17 + 0.3));
             telemetry.update();
         }
         if (isStopRequested()) {
@@ -240,7 +254,7 @@ public class DriveShakeTest extends LinearOpMode {
 
         boolean running = false;
         outer:
-        for (int r = 1; r <= REPEATS; r++) {
+        for (int r = 1; r <= repeats; r++) {
             for (int si = 0; si < sets.length; si++) {
                 String raw = sets[r % 2 == 1 ? si : sets.length - 1 - si];   // even repeats: reversed order
                 JohnGains g = parse(raw);
@@ -251,8 +265,7 @@ public class DriveShakeTest extends LinearOpMode {
                 algo = new Foresight(config);
                 follower.setAlgorithm(algo);
                 follower.hold(follower.pose());
-                for (String name : new String[]{"forward", "strafe", "strafe_turn", "diagonal", "spin", "open_forward",
-                        "open_strafe"}) {
+                for (String name : legs) {
                     while (opModeIsActive() && !running) {
                         loopOnce();
                         if (gamepad1.aWasPressed()) running = true;
