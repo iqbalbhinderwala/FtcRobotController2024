@@ -41,10 +41,11 @@ import java.util.Map;
  * shake. So the speed reading carries noise (pods), and Pedro's controller turns it into real shaking.
  *
  * John starts at C1 like the autonomous (Game Setup's alliance) and first drives slowly to HOME, off the
- * edge. Everything happens on the BLUE half (y > 0; the practice field has only that half and no walls):
- * the robot's center stays at most SAFE_EDGE_IN from the field center, at least CENTER_LINE_CLEAR_IN
- * inside the blue half, and clear of the HIVE; a fence cuts the power and stops the test if it ever leaves
- * that area. The legs use the strip above the HIVE (y = 44 on blue), LEFT to RIGHT, 104 in. For each gain
+ * edge. The practice field has no walls and only four tile columns: the blue half (D, E, F: y 0 to 72)
+ * and the red column next to the center line (C: y -24 to 0). The robot's center stays at most
+ * SAFE_EDGE_IN from the field center, at y >= MIN_Y_IN (the whole robot on the C tiles or above), and
+ * clear of the HIVE; a fence cuts the power and stops the test if it ever leaves that area. The legs all
+ * run on the blue half; the C column is margin. The legs use the strip above the HIVE (y = 44 on blue), LEFT to RIGHT, 104 in. For each gain
  * set in GAIN_SETS, REPEATS times: "forward" (LEFT to RIGHT and back facing +x, full speed), "strafe" (the
  * same line facing -y as at C1: sideways), "strafe_turn" (the same line turning 180 deg on the way, like
  * Auto's aimed routes), "diagonal" (DIAG_A to DIAG_B and back, beside the HIVE's corner), "spin" (four 90
@@ -84,12 +85,12 @@ public class DriveShakeTest extends LinearOpMode {
     public static double PATH_TIMEOUT_S = 10;
 
     /**
-     * Fence (robot center, blue frame): at most SAFE_EDGE_IN from the field center along x or y, at least
-     * CENTER_LINE_CLEAR_IN into the blue half (y >= 9: the whole robot on it), and out of the HIVE +
-     * HIVE_CLEAR_IN.
+     * Fence (robot center, blue frame): at most SAFE_EDGE_IN from the field center along x or y, y at least
+     * MIN_Y_IN (the practice field ends at y = -24, the far edge of the C column: -24 + 9 keeps the whole
+     * robot on it), and out of the HIVE + HIVE_CLEAR_IN.
      */
     public static double SAFE_EDGE_IN = 58.0;
-    public static double CENTER_LINE_CLEAR_IN = 9.0;
+    public static double MIN_Y_IN = -15.0;
     public static double HIVE_CLEAR_IN = 10.6;   // robot half width 8.6 + 2
 
     // Blue-side waypoints (FTC field coordinates; red = reflected through the field center). C1 (blue) is
@@ -146,7 +147,7 @@ public class DriveShakeTest extends LinearOpMode {
 
         while (opModeInInit()) {
             telemetry.addLine("Drive Shake Test: place John at C1 as in the autonomous (" + (red ? "RED" : "BLUE")
-                    + " from Game Setup). No balls. It stays on the blue half, off the edges and clear of the HIVE; "
+                    + " from Game Setup). No balls. It stays on the blue half + the C tiles, off the edges and clear of the HIVE; "
                     + "leaving that area cuts the power. Keep the strip above the HIVE clear.");
             telemetry.addLine(String.format(Locale.US, "%d gain sets x %d repeats, about %.0f min. A start / pause, B stop.",
                     sets.length, REPEATS, sets.length * REPEATS * 1.1));
@@ -416,11 +417,11 @@ public class DriveShakeTest extends LinearOpMode {
         double nowMs = clock.milliseconds();
 
         // Fence: no walls on the practice field; leaving the safe area cuts the power at once
-        double by = red ? -p.y() : p.y();   // blue frame: the blue half is y > 0
+        double by = red ? -p.y() : p.y();   // blue frame: the blue half is y > 0, the C column y -24 to 0
         boolean inHive = Math.abs(p.x()) < ShootingZone.HIVE_HALF_X + HIVE_CLEAR_IN
                 && Math.abs(p.y()) < ShootingZone.HIVE_HALF_Y + HIVE_CLEAR_IN;
         if (fenced && !outside && (Math.abs(p.x()) > SAFE_EDGE_IN || Math.abs(p.y()) > SAFE_EDGE_IN
-                || by < CENTER_LINE_CLEAR_IN || inHive)) {
+                || by < MIN_Y_IN || inHive)) {
             outside = true;
             follower.manual(DrivePowers.zero());
         }
