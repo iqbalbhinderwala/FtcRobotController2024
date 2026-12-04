@@ -58,7 +58,7 @@ public class BrakeCalibration extends LinearOpMode {
     public static String POWERS = "1.0,0.85,0.7,0.55,0.4,0.3";
     /** Out: brake once this far from the start. Back: brake within RETURN_IN of the start (the
      *  return slide then ends near the start instead of far behind it). */
-    public static double DISTANCE_IN = 60;
+    public static double DISTANCE_IN = 40;   // 2026-12-03: 40 for the practice field (no walls; 60 + a ~25 in slide could run off)
     public static double RETURN_IN = 12;
     public static double STOPPED_IPS = 0.25;
     public static double MAX_BRAKE_S = 7.0;
