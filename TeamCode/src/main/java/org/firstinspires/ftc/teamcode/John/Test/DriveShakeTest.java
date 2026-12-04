@@ -41,16 +41,16 @@ import java.util.Map;
  * shake. So the speed reading carries noise (pods), and Pedro's controller turns it into real shaking.
  *
  * John starts at C1 like the autonomous (Game Setup's alliance) and first drives slowly to HOME, off the
- * edge. Everything happens on the AUDIENCE half (x < 0 on blue), which may have no walls: the robot's
- * center stays at most SAFE_EDGE_IN from the field center, at least CENTER_LINE_CLEAR_IN on the audience
- * side of the center line, and clear of the HIVE; a fence cuts the power and stops the test if it ever
- * leaves that area. The legs use the strip beside the HIVE (x = -48 on blue), TOP to BOTTOM, 104 in. For
- * each gain set in GAIN_SETS, REPEATS times: "forward" (TOP to BOTTOM and back facing -y as at C1, full
- * speed), "strafe" (the same line facing -x: sideways), "strafe_turn" (the same line turning 180 deg on the
- * way, like Auto's aimed routes), "diagonal" (DIAG_A to DIAG_B and back, above-left of the HIVE), "spin"
- * (four 90 deg turns at HOME one way, four back: the heading controller alone), then OPEN-LOOP runs: fixed
- * power, no controller, from TOP toward BOTTOM, forward and sideways. The open-loop runs show the
- * speed-reading noise with nothing reacting to it.
+ * edge. Everything happens on the BLUE half (y > 0; the practice field has only that half and no walls):
+ * the robot's center stays at most SAFE_EDGE_IN from the field center, at least CENTER_LINE_CLEAR_IN
+ * inside the blue half, and clear of the HIVE; a fence cuts the power and stops the test if it ever leaves
+ * that area. The legs use the strip above the HIVE (y = 44 on blue), LEFT to RIGHT, 104 in. For each gain
+ * set in GAIN_SETS, REPEATS times: "forward" (LEFT to RIGHT and back facing +x, full speed), "strafe" (the
+ * same line facing -y as at C1: sideways), "strafe_turn" (the same line turning 180 deg on the way, like
+ * Auto's aimed routes), "diagonal" (DIAG_A to DIAG_B and back, beside the HIVE's corner), "spin" (four 90
+ * deg turns at HOME one way, four back: the heading controller alone), then OPEN-LOOP runs: fixed power,
+ * no controller, from LEFT toward RIGHT, forward and sideways. The open-loop runs show the speed-reading
+ * noise with nothing reacting to it.
  *
  * Each fast stretch (speed > FAST_IPS) is scored on the spot: "wobble" = RMS of the signal minus its own
  * WOBBLE_WINDOW_MS moving average (what is faster than ~5 Hz), for the commanded power (forward or
@@ -85,21 +85,21 @@ public class DriveShakeTest extends LinearOpMode {
 
     /**
      * Fence (robot center, blue frame): at most SAFE_EDGE_IN from the field center along x or y, at least
-     * CENTER_LINE_CLEAR_IN on the audience side of the center line (x <= -9: the whole robot on the
-     * audience half), and out of the HIVE + HIVE_CLEAR_IN.
+     * CENTER_LINE_CLEAR_IN into the blue half (y >= 9: the whole robot on it), and out of the HIVE +
+     * HIVE_CLEAR_IN.
      */
     public static double SAFE_EDGE_IN = 58.0;
     public static double CENTER_LINE_CLEAR_IN = 9.0;
     public static double HIVE_CLEAR_IN = 10.6;   // robot half width 8.6 + 2
 
     // Blue-side waypoints (FTC field coordinates; red = reflected through the field center). C1 (blue) is
-    // (-62.4, 12) facing -y; the HIVE is 40 x 50 in at the center; x < 0 is the audience half.
-    private static final double[] HOME = {-48.0, 44.0};
-    private static final double[] TOP = {-48.0, 52.0};
-    private static final double[] BOTTOM = {-48.0, -52.0};
-    // Diagonal above-left of the HIVE, 55 in: crosses x = -30.6 (HIVE + fence) at y ~42 (fence at 35.6)
-    private static final double[] DIAG_A = {-56.0, 20.0};
-    private static final double[] DIAG_B = {-14.0, 56.0};
+    // (-62.4, 12) facing -y; the HIVE is 40 x 50 in at the center; y > 0 is the blue half.
+    private static final double[] HOME = {-52.0, 44.0};
+    private static final double[] LEFT = {-52.0, 44.0};
+    private static final double[] RIGHT = {52.0, 44.0};
+    // Diagonal beside the HIVE's corner, 55 in: crosses x = -30.6 (HIVE + fence) at y ~44 (fence at 35.6)
+    private static final double[] DIAG_A = {-56.0, 14.0};
+    private static final double[] DIAG_B = {-20.0, 56.0};
 
     private Follower follower;
     private OdometryWatchdog watchdog;
@@ -146,8 +146,8 @@ public class DriveShakeTest extends LinearOpMode {
 
         while (opModeInInit()) {
             telemetry.addLine("Drive Shake Test: place John at C1 as in the autonomous (" + (red ? "RED" : "BLUE")
-                    + " from Game Setup). No balls. It stays on the audience half, off the edges and clear of the HIVE; "
-                    + "leaving that area cuts the power. Keep the strip beside the HIVE on the audience side clear.");
+                    + " from Game Setup). No balls. It stays on the blue half, off the edges and clear of the HIVE; "
+                    + "leaving that area cuts the power. Keep the strip above the HIVE clear.");
             telemetry.addLine(String.format(Locale.US, "%d gain sets x %d repeats, about %.0f min. A start / pause, B stop.",
                     sets.length, REPEATS, sets.length * REPEATS * 1.1));
             telemetry.update();
@@ -246,8 +246,9 @@ public class DriveShakeTest extends LinearOpMode {
     }
 
     private boolean runLeg(String name, int repeat) {
-        Pose top = at(TOP), bottom = at(BOTTOM);
-        double fwdH = start.heading(), sideH = start.heading() - Math.PI / 2.0;   // sideH: robot left = -y (blue)
+        Pose top = at(LEFT), bottom = at(RIGHT);
+        // Along the strip (+x on blue): forward facing +x; sideways facing -y as at C1 (robot left = +x)
+        double fwdH = start.heading() + Math.PI / 2.0, sideH = start.heading();
         switch (name) {
             case "forward":
                 return goTo(top, fwdH) && follow(straight(top, bottom, fwdH), repeat)
@@ -261,21 +262,21 @@ public class DriveShakeTest extends LinearOpMode {
             }
             case "diagonal": {
                 Pose a = at(DIAG_A), b = at(DIAG_B);
-                return goTo(a, fwdH) && follow(straight(a, b, fwdH), repeat) && follow(straight(b, a, fwdH), repeat);
+                return goTo(a, sideH) && follow(straight(a, b, sideH), repeat) && follow(straight(b, a, sideH), repeat);
             }
             case "spin":
                 for (int k = 1; k <= 8 && opModeIsActive(); k++) {
                     int quarter = k <= 4 ? k : 8 - k;   // +90, +180, +270, +360, then back
-                    if (!turnTo(new Pose(home.x(), home.y(), fwdH + quarter * Math.PI / 2.0), repeat)) {
+                    if (!turnTo(new Pose(home.x(), home.y(), start.heading() + quarter * Math.PI / 2.0), repeat)) {
                         return false;
                     }
                 }
                 return true;
             case "open_forward":
-                // From TOP, forward: facing -y (blue) as at C1, toward BOTTOM
+                // From LEFT, forward: facing +x (blue), toward RIGHT
                 return goTo(top, fwdH) && open(new DrivePowers(OPEN_POWER, 0.0, 0.0), OPEN_FORWARD_MS, repeat);
             case "open_strafe":
-                // From TOP facing -x (blue): robot left = -y, toward BOTTOM
+                // From LEFT facing -y (blue) as at C1: robot left = +x, toward RIGHT
                 return goTo(top, sideH) && open(new DrivePowers(0.0, OPEN_POWER, 0.0), OPEN_STRAFE_MS, repeat);
             default:
                 return true;
@@ -415,11 +416,11 @@ public class DriveShakeTest extends LinearOpMode {
         double nowMs = clock.milliseconds();
 
         // Fence: no walls on the practice field; leaving the safe area cuts the power at once
-        double bx = red ? -p.x() : p.x();   // blue frame: the audience half is x < 0
+        double by = red ? -p.y() : p.y();   // blue frame: the blue half is y > 0
         boolean inHive = Math.abs(p.x()) < ShootingZone.HIVE_HALF_X + HIVE_CLEAR_IN
                 && Math.abs(p.y()) < ShootingZone.HIVE_HALF_Y + HIVE_CLEAR_IN;
         if (fenced && !outside && (Math.abs(p.x()) > SAFE_EDGE_IN || Math.abs(p.y()) > SAFE_EDGE_IN
-                || bx > -CENTER_LINE_CLEAR_IN || inHive)) {
+                || by < CENTER_LINE_CLEAR_IN || inHive)) {
             outside = true;
             follower.manual(DrivePowers.zero());
         }
