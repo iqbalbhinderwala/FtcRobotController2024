@@ -79,15 +79,20 @@ public class RecoverySweep extends LinearOpMode {
      * 150 (was 80): even timed, the drops spread 250-750 RPM (r3116) and +-80 kept only 37%; the
      * 12-02 analysis used 350-700, and the ranking held. Open issue: make the drop even.
      */
-    public static double DROP_TOL_RPM = 150;
+    public static double DROP_TOL_RPM = 250;   // 2026-12-03 r3279: a fixed 10 ms pulse still gives 357-786
     /** Practice pulses at each target before its trials, and how much of each drop error to correct. */
     public static int CAL_PULSES = 5;
-    public static double PULSE_LEARN = 0.7;
+    public static double PULSE_LEARN = 0.4;
     public static double PULSE_POWER = -0.6;
-    /** The first pulse length, and how fast the pulse slows the flywheel (r3098: ~14 RPM per ms). */
-    public static double PULSE_START_MS = 30;
-    public static double PULSE_DECEL_RPM_PER_MS = 14;
-    public static double PULSE_MIN_MS = 10;
+    /**
+     * The first pulse length, and how much drop one more ms of pulse adds. 2026-12-03 (r3279): the pulse
+     * really lasts 21-34 ms longer than set (the hub commands that start and end it: mode switch, gains,
+     * velocity), and the drop grows ~30 RPM per ms set; with 14 the learning over-corrected and the pulse
+     * bounced between 10 and 30 ms (drops 300-1200). 10 ms already gives ~470 at 2700, so it may go shorter.
+     */
+    public static double PULSE_START_MS = 8;
+    public static double PULSE_DECEL_RPM_PER_MS = 30;
+    public static double PULSE_MIN_MS = 3;
     public static double PULSE_MAX_MS = 120;
     /**
      * Health checks (2026-12-03), so a run that cannot give good numbers stops early instead of after
