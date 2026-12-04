@@ -14,7 +14,11 @@ import com.acmerobotics.dashboard.config.Config;
 @Config
 public class JohnTuning {
 
-    /** Proportional heading feedback. */
+    /**
+     * Proportional heading feedback. 2026-12-03 ([John] Drive Shake Test): 3.5 was tried and did not
+     * reduce the drive shake on a fresh battery (r3310; r3285's better hK3.5 numbers came from a drained
+     * battery, so slower driving), only the spin; back to 5.2, which has worked in matches.
+     */
     public static double HEADING_KP = 5.2; // 8.213497192073243;
     /**
      * Static friction feedforward added to the heading output: KS * sign(error) while the error is
