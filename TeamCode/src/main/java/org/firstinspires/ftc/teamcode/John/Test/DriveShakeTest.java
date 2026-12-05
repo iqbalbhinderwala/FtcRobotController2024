@@ -10,6 +10,7 @@ import com.pedropathing.algorithm.Foresight;
 import com.pedropathing.algorithm.ForesightConfig;
 import com.pedropathing.drivetrain.DrivePowers;
 import com.pedropathing.follower.Follower;
+import com.pedropathing.math.Matrix;
 import com.pedropathing.math.Pose;
 import com.pedropathing.math.Vector2D;
 import com.pedropathing.revhub.drivetrains.Mecanum;
@@ -66,7 +67,11 @@ import java.util.Map;
  * GAIN_SETS: ';'-separated; each set is "base" or space-separated changes to the current JohnTuning
  * values: fpL / fpS = FORWARD_P_LARGE / SMALL, spL / spS = STRAFE_P_LARGE / SMALL, hK = HEADING_KP, e.g.
  * "spL2.0 fpL0.45"; "v50" caps the scored paths (forward, strafe, strafe_turn, diagonal) at 50 in/s
- * (not the spins or the open-loop runs). Each repeat runs every set, in the listed order on odd repeats
+ * (not the spins or the open-loop runs); "mbp0.05" sets Pedro's maxBrakingPower (0.2 by default) and
+ * "bs1.2" multiplies both brake coefficients (the predicted slide: brakes earlier). 2026-12-03 r3337:
+ * the forward braking kicks are Pedro switching between braking (up to -0.2) and near-full drive right
+ * on its threshold (predicted slide vs distance left), because braking slows John faster than the
+ * coasting the brake coefficients were measured with. Each repeat runs every set, in the listed order on odd repeats
  * and reversed on even ones, so the battery draining does not favor the sets that run first. Spins are
  * scored on the turn: turn-power wobble and turn-rate wobble (deg/s). (A strafe dead-zone offset was
  * tried 2026-12-03, r3330: it buzzed, 87 power jumps/s forward and 131/s holding against 8 and 22, so
@@ -93,7 +98,7 @@ public class DriveShakeTest extends LinearOpMode {
      * 2026-12-03: gains did not stop the shake (r3283 / r3285 / r3310); the drive runs at its power limit,
      * so the next question is a speed cap ("vNN": the scored paths at most NN in/s).
      */
-    public static String GAIN_SETS = "base;v50";   // r3323 / r3327: v40 calm but slow; v50 the middle
+    public static String GAIN_SETS = "base";   // 2026-12-04: maxBrakingPower 0.05 and the halved SMALL gains are the defaults now
     public static int REPEATS = 2;
     /** Open-loop runs: fixed power, this long, then coast to a stop. */
     public static double OPEN_POWER = 0.8;
@@ -108,8 +113,10 @@ public class DriveShakeTest extends LinearOpMode {
      * Speed cap for the drives between legs (0 = none). 2026-12-03 r3320: a real 30 in/s cap left John
      * standing at C1 (a capped Pedro path is driven by the coast feedforward alone, ~0.01 power per in/s,
      * too little to start a strafe); until then the cap had been ignored and these drives ran 26-53 in/s.
+     * 2026-12-04 r3340: uncapped, a return to HOME swung ~6 in wide at 40 in/s and tripped the fence
+     * (x -57.8); 45 in/s is ~0.45 power, enough to start a strafe (the dead zone is ~0.23-0.4).
      */
-    public static double RETURN_IPS = 0;
+    public static double RETURN_IPS = 45;
     public static double PATH_TIMEOUT_S = 10;
 
     /**
@@ -130,7 +137,7 @@ public class DriveShakeTest extends LinearOpMode {
     // Blue-side waypoints (FTC field coordinates; red = reflected through the field center). C1 (blue) is
     // (-62.4, 12) facing -y; the HIVE is 40 x 50 in at the center; y > 0 is the blue half.
     // HOME: beside C1, facing -y like the start, so the camera sees the HIVE tags (the camera fix)
-    private static final double[] HOME = {-52.0, 14.0};
+    private static final double[] HOME = {-48.0, 14.0};   // 10 in inside the fence (x -58); was -52 until r3340
     private static final double[] LEFT = {-52.0, 44.0};
     private static final double[] RIGHT = {52.0, 44.0};
     // Diagonal beside the HIVE's corner, 55 in: crosses x = -30.6 (HIVE + fence) at y ~44 (fence at 35.6)
@@ -167,6 +174,8 @@ public class DriveShakeTest extends LinearOpMode {
     private boolean outside;
     private String setName = "init", leg = "init";
     private double capIps;
+    private double maxBrakePower = Double.NaN;   // "mbpX": Pedro's maxBrakingPower for this set (NaN = as configured)
+    private double brakeScale = 1.0;             // "bsX": both brake coefficients times X (predicted slide longer)
     private static final String[] ALL_LEGS = {"forward", "strafe", "strafe_turn", "diagonal", "spin", "open_forward",
             "open_strafe"};
     private String[] legs = ALL_LEGS;   // the current set's speed cap for the scored paths (0 = none)
@@ -262,6 +271,7 @@ public class DriveShakeTest extends LinearOpMode {
                     continue;
                 }
                 config = Constants.foresightConfig(g);
+                applyBrakeOptions(config);
                 algo = new Foresight(config);
                 follower.setAlgorithm(algo);
                 follower.hold(follower.pose());
@@ -314,11 +324,23 @@ public class DriveShakeTest extends LinearOpMode {
         }
     }
 
+    /** The set's braking options on top of the config (Constants' values when not given). */
+    private void applyBrakeOptions(ForesightConfig c) {
+        if (!Double.isNaN(maxBrakePower)) {
+            c.maxBrakingPower.set(maxBrakePower);
+        }
+        if (brakeScale != 1.0) {
+            Matrix lin = c.linearBrakeCoefficients.get(), quad = c.quadraticBrakeCoefficients.get();
+            c.linearBrakeCoefficients.set(Matrix.diag(lin.get(0, 0) * brakeScale, lin.get(1, 1) * brakeScale));
+            c.quadraticBrakeCoefficients.set(Matrix.diag(quad.get(0, 0) * brakeScale, quad.get(1, 1) * brakeScale));
+        }
+    }
+
     /** "label: spL2.0 fpL0.45" -> gains from JohnTuning with those changes; null if it does not parse. */
     private JohnGains parse(String raw) {
         String s = raw.trim();
         JohnGains g = JohnGains.current().copy();
-        double cap = 0;
+        double cap = 0, mbp = Double.NaN, bs = 1.0;
         String label = s;
         int colon = s.indexOf(':');
         if (colon >= 0) {
@@ -333,6 +355,8 @@ public class DriveShakeTest extends LinearOpMode {
                 else if (w.startsWith("spL")) g.strafePLarge = Double.parseDouble(w.substring(3));
                 else if (w.startsWith("spS")) g.strafePSmall = Double.parseDouble(w.substring(3));
                 else if (w.startsWith("hK")) g.headingKp = Double.parseDouble(w.substring(2));
+                else if (w.startsWith("mbp")) mbp = Double.parseDouble(w.substring(3));
+                else if (w.startsWith("bs")) bs = Double.parseDouble(w.substring(2));
                 else if (w.startsWith("v")) cap = Double.parseDouble(w.substring(1));
                 else return null;
             }
@@ -341,6 +365,8 @@ public class DriveShakeTest extends LinearOpMode {
         }
         setName = label;
         capIps = cap;
+        maxBrakePower = mbp;
+        brakeScale = bs;
         return g;
     }
 
@@ -524,6 +550,14 @@ public class DriveShakeTest extends LinearOpMode {
         String was = leg;
         leg = was + "_return";
         Pose here = follower.pose();
+        // Turn in place to the start heading first: driving back while turning 90 deg swung John ~6-10 in
+        // wide and into the fence twice (r3340, r3364, x -57.6)
+        double dh = Math.atan2(Math.sin(here.heading() - start.heading()), Math.cos(here.heading() - start.heading()));
+        if (Math.abs(dh) > Math.toRadians(10) && !turnTo(withH(here, start.heading()), 0)) {
+            leg = was;
+            return false;
+        }
+        here = follower.pose();
         boolean ok = Math.hypot(here.x() - home.x(), here.y() - home.y()) < 1.0
                 || follow(route(here, home, RETURN_IPS), 0);
         follower.hold(home);
