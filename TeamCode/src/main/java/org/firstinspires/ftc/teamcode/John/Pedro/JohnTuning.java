@@ -40,9 +40,17 @@ public class JohnTuning {
      * John on a path: back to the tuner's 3.2191 after Auto r1063 drifted 10" off a path at 70 in/s
      * with 1.5 (the path watcher took it for a push).
      */
-    public static double FORWARD_P_SMALL = 0.2387;
+    /*
+     * 2026-12-04 ([John] Drive Shake Test r3360 / r3364): FORWARD_P_SMALL 0.2387 -> 0.12 and STRAFE_P_SMALL
+     * 0.4 -> 0.2. Within 2.5 in of the path Pedro corrects toward the position it predicts from the speed,
+     * and every sideways speed wobble (the strafe dead zone) swung that correction from ~0 to ~0.45 and
+     * back every 2-4 loops: the diagonal / turning-while-driving shake. Halved: diagonal 50 -> 5.5 and
+     * strafe + turn 31 -> 7.4 wheel-power jumps/s, the same distance off the path, and holding still as
+     * accurate (0.27 in) with no wheel jumps.
+     */
+    public static double FORWARD_P_SMALL = 0.12;
     public static double FORWARD_P_LARGE = 0.6462;
-    public static double STRAFE_P_SMALL = 0.4;
+    public static double STRAFE_P_SMALL = 0.2;
     public static double STRAFE_P_LARGE = 3.2191;
     public static double TRANSLATIONAL_THRESHOLD_IN = 2.5;
     /**

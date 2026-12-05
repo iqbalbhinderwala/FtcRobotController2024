@@ -85,6 +85,12 @@ public class Constants {
                 // Heading Calibration; the tuner gave KP 14.9, brake 0.116 / 0.0063).
                 c.coast.set(Controller.proportionalFeedforward(0.012946));   // v1 0.010187
                 c.brake.set(Controller.proportionalFeedforward(0.011004));   // v1 0.008659
+                // 2026-12-04 ([John] Drive Shake Test r3340 / r3343): brake with at most 0.05 (Pedro's
+                // default 0.2). The brake coefficients describe a coast with the power cut, but braking at
+                // 0.2 slowed John faster, so the predicted slide dropped under the distance left and Pedro
+                // switched to near-full drive for a loop or two, 1-4 times per stop: the braking kicks.
+                // At 0.05 forward and strafe stops have (almost) no switches, in the same time.
+                c.maxBrakingPower.set(0.05);
 
                 c.headingFeedback.set(Controller.sum(
                         Controller.proportional(g.headingKp),
