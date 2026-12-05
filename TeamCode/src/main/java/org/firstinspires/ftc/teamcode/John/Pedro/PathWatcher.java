@@ -275,7 +275,7 @@ public class PathWatcher {
      * Speed feedback: in/s added to the command per in/s it is slower than asked (r0122: the
      * feedforward alone made 3 in/s of the 12 asked).
      */
-    public static double CREEP_SPEED_GAIN = 2.0;
+    public static double CREEP_SPEED_GAIN = 1.0;   // 2.0 until 2026-12-04 (see CREEP_MIN_POWER)
     /**
      * Stalled within MIN_REMAINING_IN of the end counts as arrived ("as far as it goes", e.g. a ball
      * pinned against the wall: r0122 stopped 1.4" short and pushed there for 15 s).
@@ -455,24 +455,34 @@ public class PathWatcher {
                                 running.seconds(), remaining));
                         return;
                     }
-                    // Field velocity: along the line (faster when slower than asked), and back onto it
+                    // Field velocity: along the line (faster when slower than asked), and back onto it.
+                    // 2026-12-04 (the GARDEN creep hesitated, Autos r3100 / r3368 / r3377): the minimum power
+                    // and the friction push used to apply to the sum, so whenever the speed feedback cut the
+                    // push along the line to 0 the small "back onto the line" correction was blown up to a
+                    // full CREEP_MIN_POWER sideways push, and with CREEP_SPEED_GAIN 2 the push along the line
+                    // switched between 0 and 3x: the wheels alternated between pushing along the wall and
+                    // pushing sideways, and the speed swung 3-8 in/s. Now the minimum power and the friction
+                    // push are for the push along the line only; the correction keeps its own size.
                     double vAlong = Math.min(speedIps, Math.max(4.0, remaining * 4.0));
                     double vCmd = Math.max(0.0, Math.min(3.0 * vAlong, vAlong + CREEP_SPEED_GAIN * (vAlong - speedAlong[0])));
-                    double vx = vCmd * ux + CREEP_CROSS_GAIN * cross * uy;
-                    double vy = vCmd * uy - CREEP_CROSS_GAIN * cross * ux;
-                    // Robot frame
                     double h = p.heading();
-                    double vf = vx * Math.cos(h) + vy * Math.sin(h);
-                    double vl = -vx * Math.sin(h) + vy * Math.cos(h);
+                    double cos = Math.cos(h), sin = Math.sin(h);
+                    // Along the line (robot frame)
+                    double af = vCmd * (ux * cos + uy * sin);
+                    double al = vCmd * (-ux * sin + uy * cos);
                     Velocity v = follower.velocity();
                     double kick = Math.hypot(v.vx, v.vy) < 3.0 ? CREEP_BREAKAWAY : 0.0;
-                    double fwd = vf / CREEP_FORWARD_IPS_PER_POWER + push(vf, JohnTuning.FORWARD_KS + kick);
-                    double left = vl / CREEP_STRAFE_IPS_PER_POWER + push(vl, JohnTuning.STRAFE_KS + kick);
+                    double fwd = af / CREEP_FORWARD_IPS_PER_POWER + push(af, JohnTuning.FORWARD_KS + kick);
+                    double left = al / CREEP_STRAFE_IPS_PER_POWER + push(al, JohnTuning.STRAFE_KS + kick);
                     double magnitude = Math.hypot(fwd, left);
                     if (remaining > MIN_REMAINING_IN && magnitude > 1e-6 && magnitude < CREEP_MIN_POWER) {
                         fwd *= CREEP_MIN_POWER / magnitude;
                         left *= CREEP_MIN_POWER / magnitude;
                     }
+                    // Back onto the line (robot frame), feedforward only
+                    double cx = CREEP_CROSS_GAIN * cross * uy, cy = -CREEP_CROSS_GAIN * cross * ux;
+                    fwd += (cx * cos + cy * sin) / CREEP_FORWARD_IPS_PER_POWER;
+                    left += (-cx * sin + cy * cos) / CREEP_STRAFE_IPS_PER_POWER;
                     double goal = e.heading();
                     if (!Double.isNaN(turnDoneBeforeIn)) {
                         double rampLength = Math.max(1.0, length - turnDoneBeforeIn);
