@@ -130,8 +130,11 @@ public class Flywheel {
      * (P 10: 624 ms), as fast as full-power recovery, overshoot at most +71 (full: up to +314), the same at
      * 15 and 27 ms loops (the hub runs it), holding no shakier. v2 was 10: with 25 the first ball of a
      * volley went long (r1149); check the first ball in the 3- / 4-ball trains.
+     * 2026-12-05, new flywheel (two stiffer blue wheels, heavier): 80. Recovery Sweep r3542 / r3544 (drop
+     * ~260 RPM, 2400 / 2600): back within 50 in 174 / 199 ms (P60: 222 / 267), settled within 43 in 217 /
+     * 191 ms (P60: 252 / 322), overshoot still 43-57 (one or two reading steps). Verify with real balls.
      */
-    public static double P = 60.0;
+    public static double P = 80.0;
     /** Small: F does the holding; I only corrects slow drift (r0046: 0 / 0.5 / 1 all fine, 3 once overshot). */
     /**
      * John v2: 0. The calibration (r1057, no balls) picked 1.0, but in Auto r1061 / r1063 the I term
@@ -167,8 +170,14 @@ public class Flywheel {
      * false = the constant F (Flywheel Calibration's learned F uses that).
      */
     public static boolean FF_MODEL = true;
-    public static double FF_A = 2.621;
-    public static double FF_B = 1.034;
+    /*
+     * 2026-12-05: new flywheel (two stiffer blue wheels with a centering gap, instead of one compliant
+     * green wheel). Warm-up Test r3492-r3494 (12.9 / 10.8 / 8.8 V), warm passes: volts = 2.660 x RPM/1000
+     * + 1.153 (13 points, 29 RPM RMS), ~3% more power than the old wheel at every speed. Was 2.621 / 1.034
+     * (r3012-r3015). FF_SCALE still from the old wheel: check the trim in a Mechanism Test.
+     */
+    public static double FF_A = 2.660;
+    public static double FF_B = 1.153;
     /**
      * 0.975 (11-29, r3003) left the v3 build ~1.2% short: the trim settled at 1.00-1.02 from 2300 to 3300
      * (Mechanism Test r3036, 2026-11-30). The trim starts at 1.00 in every OpMode, so the first volley held
@@ -177,7 +186,9 @@ public class Flywheel {
      * now shoots there), i.e. ~0.965-0.975 would have been right that day. The two days disagree by ~2%
      * (battery, temperature): 0.975 is within ~1-1.5% of both, which the trim takes out in seconds.
      */
-    public static double FF_SCALE = 0.975;
+    // 2026-12-05, new flywheel: the trim settled at 1.018 (2400) and 1.006 (2600) with 0.975 (Mechanism
+    // Test r3539 / r3540): 0.99.
+    public static double FF_SCALE = 0.99;
     /** Open-loop because the encoder read 0: back to velocity control once it reads more than this. */
     public static double ENCODER_BACK_RPM = 200;
     /** Holding trim on F (see the class comment). */
