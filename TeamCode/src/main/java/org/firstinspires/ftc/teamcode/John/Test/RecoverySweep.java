@@ -60,13 +60,13 @@ import java.util.Map;
 public class RecoverySweep extends LinearOpMode {
 
     /** v3 shoots 2500-2700 (the v2 table + 300); 2026-12-02 compared 2300 / 2800. */
-    public static String TARGETS = "2500,2700";
+    public static String TARGETS = "2400,2600";   // 2026-12-05: new flywheel, base target 2400
     /**
      * 2026-12-03: P between 45 and 60 (above 60 would only overshoot more: P60 already gets back as fast as
      * full power), and full power with P 60 behind it (it had P 10 before). Partial power dropped: it never
      * beat full power or P60.
      */
-    public static String CANDIDATES = "hub P45;hub P50;hub P55;hub P60;full m50 P60";
+    public static String CANDIDATES = "hub P50;hub P60;hub P70;hub P80;full m50 P60";   // 12-05: heavier wheel recovers slower at P60
     /** 16 ms = TeleOp and Auto since the IMU fix; the hub settings did not depend on the loop anyway. */
     public static String SIM_LOOPS_MS = "16";
     public static int REPEATS = 8;
@@ -74,12 +74,12 @@ public class RecoverySweep extends LinearOpMode {
     public static double SPINUP_MS = 3000;
     public static double SETTLE_MS = 1200;
     /** The simulated ball: reverse power for a learned time, for a drop of DROP_RPM. */
-    public static double DROP_RPM = 500;
+    public static double DROP_RPM = 260;   // 12-05: the new wheels drop ~243-300 per ball (Train Recorder r3498); was 500
     /**
      * 150 (was 80): even timed, the drops spread 250-750 RPM (r3116) and +-80 kept only 37%; the
      * 12-02 analysis used 350-700, and the ranking held. Open issue: make the drop even.
      */
-    public static double DROP_TOL_RPM = 250;   // 2026-12-03 r3279: a fixed 10 ms pulse still gives 357-786
+    public static double DROP_TOL_RPM = 130;   // 12-05: half the new drop (was 250 for a 500 drop: 2026-12-03 r3279, a fixed 10 ms pulse gave 357-786)
     /** Practice pulses at each target before its trials, and how much of each drop error to correct. */
     public static int CAL_PULSES = 5;
     public static double PULSE_LEARN = 0.4;
@@ -91,7 +91,7 @@ public class RecoverySweep extends LinearOpMode {
      * bounced between 10 and 30 ms (drops 300-1200). 10 ms already gives ~470 at 2700, so it may go shorter.
      */
     public static double PULSE_START_MS = 8;
-    public static double PULSE_DECEL_RPM_PER_MS = 30;
+    public static double PULSE_DECEL_RPM_PER_MS = 20;   // 12-05: heavier wheel slows less per ms (was 30; the learning corrects it)
     public static double PULSE_MIN_MS = 3;
     public static double PULSE_MAX_MS = 120;
     /**

@@ -53,17 +53,17 @@ import java.util.Locale;
 @TeleOp(name = "[John] Train Recorder", group = "JohnTest")
 public class TrainRecorder extends LinearOpMode {
 
-    public static double TARGET_RPM = 2300;
+    public static double TARGET_RPM = 2400;   // 2026-12-05: the new flywheel (two blue wheels) shoots from 2400
     public static double TARGET_STEP_RPM = 100;
     public static int BALLS_LOADED = 3;
     /** At speed (Flywheel.atSpeed) this long before the prong opens. */
     public static double STABLE_MS = 500;
     /** A dip starts this far under the target ... */
-    public static double DIP_START_RPM = 80;
+    public static double DIP_START_RPM = 150;   // was 80: the new wheels dip ~250 per ball, and 80 caught -86 reading blips (r3498)
     /** ... and ends once back within this (the "at speed" band is +/-100; one encoder step is ~43). */
     public static double RECOVERED_RPM = 50;
     /** Still in a dip, a new drop this deep from where the speed had climbed back to = the next ball. */
-    public static double REDIP_RPM = 100;
+    public static double REDIP_RPM = 150;   // was 100 (see DIP_START_RPM)
     /** Close the prong once no new dip came for this long after the last ball recovered. */
     public static double QUIET_MS = 600;
     /** Close anyway after this long open (no ball, or a ball stuck). */

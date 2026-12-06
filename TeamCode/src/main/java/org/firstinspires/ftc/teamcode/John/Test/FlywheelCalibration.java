@@ -49,7 +49,7 @@ import java.util.Locale;
 @TeleOp(name = "[John] Flywheel Calibration", group = "JohnTest")
 public class FlywheelCalibration extends LinearOpMode {
 
-    public static double TARGET_RPM = 2300;
+    public static double TARGET_RPM = 2400;   // 2026-12-05: new flywheel (two stiffer blue wheels with a centering gap), base target 2400
     public static double TARGET_STEP_RPM = 50;
     // ---- F learning ----
     /**
@@ -71,9 +71,9 @@ public class FlywheelCalibration extends LinearOpMode {
      * John v3 (r3017 at 2300, r3019 at 2800; ~13 V): 100 and 200 overshot 114-243 RPM, 300-500 stayed
      * within 100 at both speeds (300 the fastest, ready in ~0.5 s at 2300).
      */
-    public static String EXIT_VALUES = "200,300,400,500";
+    public static String EXIT_VALUES = "300,400,500,600";
     /** John v3: I 0 and 0.5 made no consistent difference (r3017, r3019); 1 and 3 were dropped in v2. */
-    public static String I_VALUES = "0,0.5";
+    public static String I_VALUES = "0";   // 11-29: I 0 vs 0.5 made no difference
     public static int REPEATS = 2;
     /**
      * Simulate a slower OpMode loop: the flywheel control (Flywheel.update(): boost on/off, hand-off,
@@ -82,7 +82,7 @@ public class FlywheelCalibration extends LinearOpMode {
      * precisely as before. 0 = control every loop. A hand-off that passes at 30-40 here should pass in
      * the match programs.
      */
-    public static double SIM_LOOP_MS = 0;
+    public static double SIM_LOOP_MS = 16;   // as the TeleOp / Auto loops now (12-03: TeleOp 12-16 ms)
     public static double OBSERVE_MS = 3000;
     /**
      * A trial is fine when the peak stays within this of the target: Flywheel.TOLERANCE_RPM, so once
