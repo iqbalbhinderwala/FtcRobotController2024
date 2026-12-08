@@ -467,6 +467,8 @@ public class JohnAuto extends LinearOpMode {
     private Aimer.Result aimResult = Aimer.Result.FAILED;
     /** The camera confirmed which CELL is up after the GARDEN. */
     private boolean upKnown;
+    /** This park has gone to (or is going to) the other end already: no second switch. */
+    private boolean otherEndTried;
     /** The last volley did all its indexer steps (John holds no balls). */
     private boolean emptied;
     /** A stage did not fit: skip the rest and park. */
@@ -1192,6 +1194,7 @@ public class JohnAuto extends LinearOpMode {
         boolean nearer = fromAudienceSide(here);
         boolean fromAudience = parkFromAudience(here);
         logEvent("park end: " + (fromAudience ? "audience" : "far") + " (" + parkEndWhy + ")");
+        otherEndTried = fromAudience != nearer;   // by the lane from the start: no switching back
         // Not the nearer end: something is (or the partner parks) at the nearer one; the lane keeps
         // clear of the parking strip there
         return fromAudience == nearer ? parkAt(fromAudience, PARK_OTHER_END_IF_BLOCKED) : parkOtherEnd(fromAudience);
@@ -1274,8 +1277,11 @@ public class JohnAuto extends LinearOpMode {
                                 parkFinish(parkX, side, parkPose))
                         : watcher.gaveUp() && otherEndIfBlocked && !inLoadingZone(red(follower.pose()))
                         ? sequential(
-                                instant(() -> logEvent("park: the way to the " + (fromAudience ? "audience" : "far")
-                                        + " end is blocked: parking at the other end")),
+                                instant(() -> {
+                                    otherEndTried = true;
+                                    logEvent("park: the way to the " + (fromAudience ? "audience" : "far")
+                                            + " end is blocked: parking at the other end");
+                                }),
                                 parkOtherEnd(!fromAudience))
                         : parkFinish(parkX, side, parkPose)));
     }
@@ -1340,11 +1346,25 @@ public class JohnAuto extends LinearOpMode {
 
     /** The last park stretch along the wall, then the blocked-park fallbacks. */
     private Command parkFinish(double parkX, double side, Pose parkPose) {
+        boolean fromAudience = side > 0;
+        // 2026-12-07 (plan B: the partner may already be parked on the seam): with the other end still
+        // to try, the last stretch gives up at the first block (a parked robot does not move away; the
+        // retries took ~4 s) and, not in the LOADING ZONE, goes to the other end by the lane
+        boolean otherEndLeft = PARK_OTHER_END_IF_BLOCKED && !otherEndTried;
         return sequential(
-                watcher.creep("park", () -> field(parkPose), PARK_SPEED_IPS),
+                watcher.creep("park", () -> field(parkPose), PARK_SPEED_IPS, Double.NaN, PathWatcher.ARRIVE_WITHIN_IN, 0,
+                        otherEndLeft ? 0 : -1),
                 lazy(() -> {
                     if (!watcher.gaveUp()) {
                         return instant(() -> logEvent("parked at " + Drawing.format(follower.pose())));
+                    }
+                    if (otherEndLeft && !inLoadingZone(red(follower.pose()))) {
+                        otherEndTried = true;
+                        return sequential(
+                                instant(() -> logEvent("park: the last stretch to the " + (fromAudience ? "audience" : "far")
+                                        + " end is blocked, NOT in the LOADING ZONE at " + Drawing.format(follower.pose())
+                                        + ": parking at the other end")),
+                                parkOtherEnd(!fromAudience));
                     }
                     // Only a shallower spot: never deeper into the zone (that pushes the partner out)
                     List<Double> spots = new ArrayList<>();

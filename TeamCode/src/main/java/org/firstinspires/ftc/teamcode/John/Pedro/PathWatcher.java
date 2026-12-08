@@ -316,6 +316,12 @@ public class PathWatcher {
      */
     public Command creep(String name, Supplier<Pose> end, double speedIps, double turnDoneBeforeIn,
                          double nearEndIn, int endRetries) {
+        return creep(name, end, speedIps, turnDoneBeforeIn, nearEndIn, endRetries, -1);
+    }
+
+    /** The same, with {@code retries} BLOCKED / PUSHED retries instead of RETRIES (negative: RETRIES). */
+    public Command creep(String name, Supplier<Pose> end, double speedIps, double turnDoneBeforeIn,
+                         double nearEndIn, int endRetries, int retries) {
         final int[] attempt = {0};
         final int[] endTries = {0};
         final int[] backoff = {0};   // 0 creeping, 1 backing off, 2 pausing
@@ -498,7 +504,7 @@ public class PathWatcher {
                         trips++;
                         lastTripPose = follower.pose();
                         follower.manual(DrivePowers.zero());
-                        if (attempt[0] >= RETRIES) {
+                        if (attempt[0] >= (retries < 0 ? RETRIES : retries)) {
                             gaveUp = true;
                             finished[0] = true;
                             log.accept(name + ": " + reason + "; gave up after " + (attempt[0] + 1) + " tries");
