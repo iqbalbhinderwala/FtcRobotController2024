@@ -34,6 +34,7 @@ import org.firstinspires.ftc.teamcode.John.Hardware.Intake;
 import org.firstinspires.ftc.teamcode.John.Hardware.Shooter;
 import org.firstinspires.ftc.teamcode.John.Pedro.Constants;
 import org.firstinspires.ftc.teamcode.John.Pedro.OdometryWatchdog;
+import org.firstinspires.ftc.teamcode.John.Pedro.PinpointMemory;
 import org.firstinspires.ftc.teamcode.John.Pedro.PathWatcher;
 import org.firstinspires.ftc.teamcode.John.RobotGeometry;
 import org.firstinspires.ftc.teamcode.John.ShootingZone;
@@ -502,7 +503,9 @@ public class JohnAuto extends LinearOpMode {
 
         HubReads hubs = new HubReads(hardwareMap);   // bulk reads: clear() at the top of each loop
         foresight = Constants.foresightConfig();
+        PinpointMemory pinpointMemory = new PinpointMemory(hardwareMap);   // before Pedro's IMU recalibration
         follower = Constants.create(hardwareMap, foresight);
+        pinpointMemory.afterSetup();
         watchdog = new OdometryWatchdog(hardwareMap, "auto");
         watcher = new PathWatcher(follower, this::logEvent);
         camera = new HiveCamera(hardwareMap);
@@ -522,6 +525,8 @@ public class JohnAuto extends LinearOpMode {
         int initFramesWithTags = 0;
         while (opModeInInit()) {
             hubs.clear();
+            pinpointMemory.initLoop(initTimer.seconds());
+            telemetry.addLine(pinpointMemory.telemetryLine());
             Pose wall = settings.startPose();
             HiveCamera.Frame initFrame = camera.poll();
             if (initFrame != null) {
@@ -613,6 +618,7 @@ public class JohnAuto extends LinearOpMode {
             logEvent(String.format(Locale.US, "prong at START: %.1f deg (closed; zero kept)", prongAtStart));
         }
         logEvent("variant: " + VARIANT);
+        logEvent(pinpointMemory.note());
         logEvent(String.format(Locale.US, "start: %s %s at %s (%s), delay %.0f s", settings.alliance(), settings.tile(),
                 Drawing.format(start), useCamera(startFix)
                         ? String.format(Locale.US, "camera Y, %d readings, tile %+.1f", startFix.count(),

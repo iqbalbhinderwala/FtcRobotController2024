@@ -31,6 +31,7 @@ import org.firstinspires.ftc.teamcode.John.Hardware.Shooter;
 import org.firstinspires.ftc.teamcode.John.Pedro.QuietHold;
 import org.firstinspires.ftc.teamcode.John.Pedro.Constants;
 import org.firstinspires.ftc.teamcode.John.Pedro.OdometryWatchdog;
+import org.firstinspires.ftc.teamcode.John.Pedro.PinpointMemory;
 import org.firstinspires.ftc.teamcode.John.Pedro.PathWatcher;
 import org.firstinspires.ftc.teamcode.John.RobotGeometry;
 import org.firstinspires.ftc.teamcode.John.ShootingZone;
@@ -369,7 +370,9 @@ public class JohnTeleOp extends LinearOpMode {
 
         HubReads hubs = new HubReads(hardwareMap);   // bulk reads: clear() at the top of each loop
         foresight = Constants.foresightConfig();
+        PinpointMemory pinpointMemory = new PinpointMemory(hardwareMap);   // before Pedro's IMU recalibration
         follower = Constants.create(hardwareMap, foresight);
+        pinpointMemory.afterSetup();
         watcher = new PathWatcher(follower, e -> { });
         watchdog = new OdometryWatchdog(hardwareMap, "teleop");
         camera = new HiveCamera(hardwareMap);
@@ -418,6 +421,8 @@ public class JohnTeleOp extends LinearOpMode {
         int initFramesWithTags = 0;
         while (opModeInInit()) {
             hubs.clear();
+            pinpointMemory.initLoop(initTimer.seconds());
+            telemetry.addLine(pinpointMemory.telemetryLine());
             // The alliance comes from Game Setup; B / X only without one (B is "intake reverse" in the
             // TeleOp, and pressed by habit in INIT it flipped the alliance: r0132)
             boolean pickRed = gamepad1.bWasPressed(), pickBlue = gamepad1.xWasPressed();
@@ -601,7 +606,7 @@ public class JohnTeleOp extends LinearOpMode {
                                 : wallFound != null ? walls.describe(MIN_START_SAMPLES)
                                 : visionStart != null ? "vision pose from " + initVision.size() + " frames"
                                 : startFix.count() >= MIN_START_SAMPLES ? startFix.count() + " tag readings" : "no tag fix",
-                        startUnknown ? "; START POSE UNKNOWN" : ""));
+                        startUnknown ? "; START POSE UNKNOWN" : "") + "; " + pinpointMemory.note());
 
         // Warn until the camera has seen a HIVE tag (r3081: an Auto with no tag at all, nothing on screen)
         boolean cameraSawTags = initFramesWithTags > 0;

@@ -164,6 +164,7 @@ public class OdometryWatchdog {
                 logEvent(now, "RE-ANCHORED", pose, String.format("%d reads agree with each other, not with the last "
                         + "good pose: that one was wrong (%s)", agreeing, problem));
                 lastGood = pose;
+                PinpointMemory.remember(pose);
                 lastGoodS = now;
                 jumpStreak = 0;
                 agreeing = 0;
@@ -193,6 +194,7 @@ public class OdometryWatchdog {
             }
             if (!staleRead) {   // a FAULT_BAD_READ read never becomes the reference
                 lastGood = pose;
+                PinpointMemory.remember(pose);
                 lastGoodS = now;
             }
             Velocity v = follower.velocity();
