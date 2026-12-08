@@ -1435,7 +1435,19 @@ public class JohnTeleOp extends LinearOpMode {
                 }
                 return aimer.event();
             }
-            case FIRE:
+            case FIRE: {
+                // Still in range of the (current) up CELL? The zone is checked when A starts the shot; a
+                // switch of the up CELL or a push can leave it mid-volley (2026-12-06 r3593, 724 s: the up
+                // CELL switched during a pause, and the rest of the volley went at the other CELL from 69 in,
+                // past the zone's 64 in). Then stop: A again re-plans (drive into range, aim).
+                double[] t = tracker.target();
+                String zone = ShootingZone.problem(pose.x(), pose.y(), t[0], t[1], tracker.upAudience(),
+                        ZONE_TOLERANCE_IN, ZONE_TOLERANCE_DEG);
+                if (zone != null && shooter.firing()) {
+                    String why = "volley stopped, out of range: " + zone + " (A again)";
+                    cancelShot(why);
+                    return why;
+                }
                 if (shooter.firing()) {
                     shooter.setPaused(!aimer.keepAim());   // bumped off aim: hold fire
                 }
@@ -1447,6 +1459,7 @@ public class JohnTeleOp extends LinearOpMode {
                 }
                 shotStatus = shooter.status();
                 return aimer.event();
+            }
             default:
                 return null;
         }
