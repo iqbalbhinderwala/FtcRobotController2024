@@ -7,6 +7,8 @@ import com.acmerobotics.dashboard.FtcDashboard;
 import com.acmerobotics.dashboard.config.Config;
 import com.acmerobotics.dashboard.telemetry.MultipleTelemetry;
 import com.acmerobotics.dashboard.telemetry.TelemetryPacket;
+import com.pedropathing.algorithm.Foresight;
+import com.pedropathing.algorithm.ForesightConfig;
 import com.pedropathing.drivetrain.DrivePowers;
 import com.pedropathing.follower.Follower;
 import com.pedropathing.follower.ManualDrive;
@@ -24,7 +26,9 @@ import org.firstinspires.ftc.teamcode.John.Hardware.Intake;
 import org.firstinspires.ftc.teamcode.John.Hardware.Indexer;
 import org.firstinspires.ftc.teamcode.John.Hardware.Shooter;
 import org.firstinspires.ftc.teamcode.John.Pedro.Constants;
+import org.firstinspires.ftc.teamcode.John.Pedro.DriveLog;
 import org.firstinspires.ftc.teamcode.John.Pedro.OdometryWatchdog;
+import org.firstinspires.ftc.teamcode.John.Pedro.PedroReport;
 import org.firstinspires.ftc.teamcode.John.ShootingZone;
 import org.firstinspires.ftc.teamcode.John.Util.CsvLog;
 import org.firstinspires.ftc.teamcode.John.Vision.CellTracker;
@@ -97,7 +101,8 @@ public class ShotCalibration extends LinearOpMode {
     private enum State { IDLE, DRIVE, AIM, FIRE, RESULT }
 
     private static final String LOG_HEADER = "t_s,state,x,y,h_deg,cell,distance,off_axis_deg,spot,"
-            + "rpm_set,fw_rpm,fw_mode,fw_amps,battery_v,idx_steps,idx_deg,idx_target_deg,idx_state,tags,hive,up_height_in,event";
+            + "rpm_set,fw_rpm,fw_mode,fw_amps,battery_v,idx_steps,idx_deg,idx_target_deg,idx_state,tags,hive,up_height_in,event,"
+            + DriveLog.HEADER + "," + PedroReport.HEADER;   // the drive: what it was told, and Pedro's own state
     private static final String RESULT_HEADER = "volley,t_s,alliance,cell,x,y,h_deg,distance_in,cam_distance_in,"
             + "off_axis_deg,nom_distance_in,nom_off_axis_deg,spot,rpm_set,table_rpm,fire_tol_rpm,rpm_at_balls,min_rpm,shot_interval_ms,step_ms,gap_ms,"
             + "steps_done,tipped,made,balls,"
@@ -110,7 +115,12 @@ public class ShotCalibration extends LinearOpMode {
         FtcDashboard dashboard = FtcDashboard.getInstance();
         telemetry = new MultipleTelemetry(telemetry, dashboard.getTelemetry());
 
-        Follower follower = Constants.create(hardwareMap);
+        // Keep the controller, for its per-loop report in the log (2026-12-06: the hold at spot #1 "kept
+        // ringing" with odometry still within 0.1 in, and this log had no wheel powers to show it)
+        ForesightConfig config = Constants.foresightConfig();
+        Follower follower = Constants.create(hardwareMap, config);
+        Foresight algo = new Foresight(config);
+        follower.setAlgorithm(algo);
         OdometryWatchdog watchdog = new OdometryWatchdog(hardwareMap, "shot_cal");
         HiveCamera camera = new HiveCamera(hardwareMap);
         Shooter shooter = new Shooter(hardwareMap);
@@ -177,7 +187,8 @@ public class ShotCalibration extends LinearOpMode {
         log.row(0.0, State.IDLE, start.x(), start.y(), Math.toDegrees(start.heading()), null, null, null, null,
                 null, null, null, null, flywheel.voltage(), null, null, null, null,
                 "start " + (red ? "red" : "blue") + " at " + Drawing.format(start) + " (" + startSource(walls, initVision)
-                        + "); " + coverage.loaded());
+                        + "); " + coverage.loaded(),
+                null, null, null, null, null, null, null, null, null, null, null, null, null, null);
 
         State state = State.IDLE;
         boolean aLatched = false;
@@ -579,12 +590,15 @@ public class ShotCalibration extends LinearOpMode {
             }
             dashboard.sendTelemetryPacket(packet);
 
+            Object[] drv = DriveLog.readings(follower);
+            Object[] pp = PedroReport.readings(follower, algo);
             log.row(clock.seconds(), state, pose.x(), pose.y(), Math.toDegrees(pose.heading()), tracker.upCellName(),
                     distance, offAxis, here == null ? null : here.number, Double.isNaN(rpmSet) ? null : rpmSet,
                     flywheel.rpm(), flywheel.mode(), flywheel.isOn() ? flywheel.amps() : null, flywheel.voltage(),
                     shooter.indexer().stepCount(), shooter.indexer().degrees(), shooter.indexer().targetDegrees(),
                     shooter.indexer().state(), frame == null ? null : frame.ids(), tracker.hiveStateName(),
-                    Double.isNaN(tracker.upHeight()) ? null : tracker.upHeight(), event);
+                    Double.isNaN(tracker.upHeight()) ? null : tracker.upHeight(), event,
+                    drv[0], drv[1], drv[2], drv[3], drv[4], drv[5], pp[0], pp[1], pp[2], pp[3], pp[4], pp[5], pp[6], pp[7]);
         }
         shooter.stop();
         intake.off();
