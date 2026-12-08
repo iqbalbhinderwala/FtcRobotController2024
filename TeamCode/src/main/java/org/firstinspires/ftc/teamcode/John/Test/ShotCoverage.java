@@ -64,6 +64,18 @@ public class ShotCoverage {
     public static double GOOD_RATE = 0.9;
     public static int GOOD_BALLS = 12;
     public static double STEP_RPM = 50;
+    /**
+     * Not offered: closer than this (2026-12-06, new wheels: at 42" two of four spots never found a speed
+     * that scored 90%, and the robot shoots from 48" and out anyway).
+     */
+    public static double SKIP_UNDER_IN = 44;
+    /**
+     * When no speed has scored GOOD_RATE yet, keep trying lower, up to this many speeds below the best.
+     * 2026-12-06: #19 (54"/38) was marked covered at 2500 1/4, 2550 5/12, 2600 0/4: every miss was long,
+     * but 2500 counted as the "short" end only because it was below the best. Without the miss direction
+     * a below-best speed that scores badly is not proof of short.
+     */
+    public static int MAX_LOWER_TRIES = 3;
 
     public static final class Spot {
         public final int number;
@@ -250,6 +262,13 @@ public class ShotCoverage {
             if (rate <= EDGE_RATE && e.getKey() > best) high = true;
             if (rate >= GOOD_RATE) goodBalls += e.getValue()[1];
         }
+        if (bestRate < GOOD_RATE) {   // no speed scores 90% yet: look lower (see MAX_LOWER_TRIES)
+            int below = s.bySpeed.headMap(best).size();
+            if (below < MAX_LOWER_TRIES) {
+                return new Suggestion(s.bySpeed.firstKey() - STEP_RPM,
+                        String.format(Locale.US, "no 90%% speed yet: lower (best %d at %.0f%%)", best, 100 * bestRate), false);
+            }
+        }
         if (goodBalls == 0) goodBalls = bestBalls;   // nothing scores 90% (a narrow window): the best speed's balls
         if (!low) {
             return new Suggestion(s.bySpeed.firstKey() - STEP_RPM, "lower: find short", false);
@@ -306,7 +325,7 @@ public class ShotCoverage {
     public Spot nextUncovered(Spot after) {
         List<Spot> open = new ArrayList<>();
         for (Spot s : spots) {
-            if (!covered(s)) open.add(s);
+            if (s.distance >= SKIP_UNDER_IN && !covered(s)) open.add(s);
         }
         if (open.isEmpty()) return null;
         // Most useful first (rank)
@@ -318,7 +337,7 @@ public class ShotCoverage {
 
     public int uncoveredCount() {
         int n = 0;
-        for (Spot s : spots) if (!covered(s)) n++;
+        for (Spot s : spots) if (s.distance >= SKIP_UNDER_IN && !covered(s)) n++;
         return n;
     }
 
