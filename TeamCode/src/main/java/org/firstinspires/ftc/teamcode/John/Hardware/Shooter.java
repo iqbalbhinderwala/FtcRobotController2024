@@ -47,14 +47,20 @@ public class Shooter {
      * 2150-2200; 54"/30 2225-2275, /38 2225, /45 2275; 58"/38 2225-2275, /45 2275-2325; 62"/45 2350;
      * 42"/0 2250 (90%), /30 2250 (79%). 45 deg needs ~25-50 more than 38 at 54-58". 46" interpolated,
      * 66" extrapolated (not tested).
+     * John v3, new flywheel (two blue wheels with a centering gap): Shot Calibration r3589 / r3591,
+     * 2026-12-06 (161 volleys, 21 spots). Middle of the >= 90% windows, averaged over the angles at each
+     * distance (45 deg wanted ~50 less than 0 deg at 46", within the windows): 42" 2425 (#7 2450, #9 2400;
+     * 0 and 30 deg never reached 90%), 46" 2400 (2350-2425), 50" 2375 (2350-2375), 54" 2400 (#2 2450, #3
+     * 2375; #19 only tried 2500+), 58" 2425, 62" 2450, 64" 2550 (2500-2600, one spot) -> 66" 2600.
+     * The v2 table + 300 was 125-200 too fast: balls went long at almost every spot.
      */
     public static String RPM_DISTANCES_IN = "42,46,50,54,58,62,66";
-    public static String RPM_VALUES = "2250,2225,2200,2250,2275,2350,2400";
+    public static String RPM_VALUES = "2425,2400,2375,2400,2425,2450,2600";
     /**
-     * John v3: the table above is v2's. Until v3 has its own (Shot Calibration), every table speed is
-     * this much higher (the user's estimate, 2026-12-02). Set 0 once RPM_VALUES holds v3 numbers.
+     * Added to every table speed. 300 while the table was v2's (2026-12-02 estimate); 0 since 2026-12-06,
+     * when RPM_VALUES got the v3 numbers.
      */
-    public static double RPM_TABLE_OFFSET = 300;
+    public static double RPM_TABLE_OFFSET = 0;
     public static double FIRE_TOLERANCE_NEAR_RPM = 100;
     public static double FIRE_TOLERANCE_FAR_RPM = 50;
     /**
