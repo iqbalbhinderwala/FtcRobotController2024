@@ -89,6 +89,9 @@ public final class VisionAim {
         if (d < ShootingZone.MIN_DISTANCE_IN) {
             return String.format(Locale.US, "back up about %.0f in", ShootingZone.MIN_DISTANCE_IN - d);
         }
+        if (d > ShootingZone.MAX_DISTANCE_IN) {
+            return String.format(Locale.US, "move in about %.0f in", d - ShootingZone.MAX_DISTANCE_IN);
+        }
         if (ShootingZone.offAxisDeg(robotX, robotY, cellX, cellY, audience) > ShootingZone.MAX_OFF_AXIS_DEG) {
             return "move toward the middle (in front of the CELL)";
         }

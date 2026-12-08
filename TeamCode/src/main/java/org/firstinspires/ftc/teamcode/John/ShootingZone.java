@@ -16,7 +16,9 @@ import java.util.function.BiPredicate;
  * robot center to the CELL's tag cluster center, seen from above (see HiveTags).
  *
  * The zone (tested 2026-10-23):
- *  - at least MIN_DISTANCE_IN (48") from the CELL: centered on the C1 / C2 seam (about 35") was too
+ *  - at most MAX_DISTANCE_IN from the CELL (2026-12-06: tested out to 64"; the walls let John reach
+ *    about 70" at 45 deg, where the speed table was only extrapolated);
+ *  - at least MIN_DISTANCE_IN (now 46", see there) from the CELL: centered on the C1 / C2 seam (about 35") was too
  *    close, and about 47" (r0157, a ball on the lower rim) too; C1 at 50.3" is fine;
  *  - at most MAX_OFF_AXIS_DEG between the line from the CELL to the robot and the way the CELL
  *    opening faces (outward along the arm: +X for an audience CELL, -X for a far CELL). The widest
@@ -34,8 +36,15 @@ public class ShootingZone {
      * 48 (was 43.6, from the C1 / C2 seam test): volley 2 of r0157 from about 47" (picked at the old
      * minimum + MARGIN_IN) put a ball on the lower rim; from C1 at 50.3" all go in. nearestSpot()
      * now picks spots at 48 + MARGIN_IN = 50".
+     * 46 since 2026-12-06 (new flywheel, Shot Calibration r3589 / r3591): every spot at 46" (0, 15, 30,
+     * 38, 45 deg) had a speed that scored 90%+; at 42" two of four never did. nearestSpot() picks 48".
      */
-    public static double MIN_DISTANCE_IN = 48.0;
+    public static double MIN_DISTANCE_IN = 46.0;
+    /**
+     * The farthest tested (2026-12-06): 64" at 45 deg, 2500-2600 all in. Beyond it the speed table is
+     * only extrapolated, so TeleOp / Auto move in rather than shoot from farther.
+     */
+    public static double MAX_DISTANCE_IN = 64.0;
     public static double MAX_OFF_AXIS_DEG = 45.0;
     /** How far inside the zone's edges nearestSpot() aims, so odometry error still lands inside. */
     public static double MARGIN_IN = 2.0;
@@ -94,6 +103,9 @@ public class ShootingZone {
         if (d < MIN_DISTANCE_IN - toleranceIn) {
             return String.format(Locale.US, "too close (%.1f in, min %.1f)", d, MIN_DISTANCE_IN);
         }
+        if (d > MAX_DISTANCE_IN + toleranceIn) {
+            return String.format(Locale.US, "too far (%.1f in, max %.1f)", d, MAX_DISTANCE_IN);
+        }
         double off = offAxisDeg(x, y, cellX, cellY, audienceCell);
         if (off > MAX_OFF_AXIS_DEG + toleranceDeg) {
             return String.format(Locale.US, "too angled (%.0f deg off the CELL axis, max %.0f)", off, MAX_OFF_AXIS_DEG);
@@ -131,7 +143,8 @@ public class ShootingZone {
         double maxOff = Math.max(0.0, MAX_OFF_AXIS_DEG - MARGIN_DEG);
         Pose best = null;
         double bestDistance = Double.POSITIVE_INFINITY;
-        for (double r = MIN_DISTANCE_IN + MARGIN_IN; r <= MIN_DISTANCE_IN + MARGIN_IN + SEARCH_DEPTH_IN; r += 1.0) {
+        double rMax = Math.min(MIN_DISTANCE_IN + MARGIN_IN + SEARCH_DEPTH_IN, MAX_DISTANCE_IN - MARGIN_IN);
+        for (double r = MIN_DISTANCE_IN + MARGIN_IN; r <= rMax; r += 1.0) {
             for (double off = -maxOff; off <= maxOff + 1e-9; off += 1.0) {
                 double a = axis + Math.toRadians(off);
                 double x = cellX + r * Math.cos(a);
