@@ -143,6 +143,11 @@ import java.util.Locale;
  *   left stick button      robot-centric: switch the stick's forward end (intake B / intake A)
  *   Y                      indexer GATE (single prong): close it (also clears STUCK); STEPS (v2): one step
  *                          (90 deg) backward, to clear a jam by hand. Not while firing
+ *   Y held GATE_SERVICE_HOLD_MS  GATE SERVICE (the gate's zero is wrong, nobody may touch the robot):
+ *                          the right stick up / down turns the gate open-loop (at most
+ *                          GATE_SERVICE_POWER), watch it; Y: it is CLOSED (vertical down) here, zero it;
+ *                          B: leave, zero unchanged. Driving goes on (no turn stick, no shots, no B
+ *                          intake reverse meanwhile). See Indexer, GATE ZERO.
  *   X                      flywheel pre-spin on / off (off at the start; see PRESPIN_IN_ZONE)
  *   left trigger           sticks linear / curved (linear at the start; see CURVED_DRIVE)
  *   right trigger          defender brace: a short press (let go within DEFENDER_BLOCK_HOLD_MS) folds it
@@ -215,6 +220,9 @@ public class JohnTeleOp extends LinearOpMode {
     public static double HEADING_HOLD_SETTLE_DPS = 20.0;
     /** A stick moved this far cancels an aim / volley. */
     public static double CANCEL_STICK = 0.3;
+    /** Gate service (Y held): how long to hold Y, and the most power the right stick gives the gate. */
+    public static double GATE_SERVICE_HOLD_MS = 1000;
+    public static double GATE_SERVICE_POWER = 0.3;
     /**
      * A held and the left stick drives (2026-11-30, the driver's ask): instead of cancelling, John keeps
      * its heading on the up CELL (aim assist) and the flywheel spinning while the driver drives; letting
@@ -343,6 +351,10 @@ public class JohnTeleOp extends LinearOpMode {
 
     // Shot
     private Shot shot = Shot.IDLE;
+    /** Gate service (Y held GATE_SERVICE_HOLD_MS): the right stick turns the gate, Y zeroes it as closed. */
+    private boolean gateService;
+    private boolean yHoldArmed;
+    private final ElapsedTime yPress = new ElapsedTime();
     private Pose moveGoal;
     private final ElapsedTime moveTimer = new ElapsedTime();
     private String shotStatus = "";
@@ -636,7 +648,7 @@ public class JohnTeleOp extends LinearOpMode {
             }
             prof.lap("reads");
             // Held buttons run the automated actions; pressed (edge) buttons toggle / step
-            boolean shootHeld = gamepad1.a;
+            boolean shootHeld = gamepad1.a && !gateService;
             boolean relocalizeHeld = gamepad1.back;
             if (gamepad1.startWasPressed() && autoCorrect) {
                 autoCorrect = false;
@@ -645,12 +657,40 @@ public class JohnTeleOp extends LinearOpMode {
             }
             boolean assistHeld = gamepad1.right_stick_button;
             boolean intakeToggle = gamepad1.leftBumperWasPressed() | gamepad1.rightBumperWasPressed();
-            if (gamepad1.yWasPressed()) {
-                if (shooter.firing()) {
-                    event = "indexer back: not while firing";
-                } else {
-                    shooter.indexer().step(-1);   // GATE: close; STEPS: one step back; also clears STUCK
-                    event = Indexer.MODE == Indexer.Mode.GATE ? "indexer closed (unclog)" : "indexer one step back (unclog)";
+            boolean yPressed = gamepad1.yWasPressed(), bPressed = gamepad1.bWasPressed();
+            if (gateService) {
+                // The driver turns the gate open-loop (right stick up = open) until it hangs vertical down
+                shooter.indexer().manual(-deadband(gamepad1.right_stick_y) * GATE_SERVICE_POWER);
+                if (yPressed) {
+                    double was = shooter.indexer().readDegreesNow();
+                    shooter.indexer().rezero();
+                    gateService = false;
+                    event = String.format(Locale.US, "GATE SERVICE: closed HERE, zeroed by the driver (the old count "
+                            + "read %.0f deg)", was);
+                } else if (bPressed) {
+                    shooter.indexer().endManual();
+                    gateService = false;
+                    event = "GATE SERVICE cancelled (B): zero unchanged";
+                }
+            } else {
+                if (yPressed) {
+                    yPress.reset();
+                    yHoldArmed = true;
+                    if (shooter.firing()) {
+                        event = "indexer back: not while firing";
+                    } else {
+                        shooter.indexer().step(-1);   // GATE: close; STEPS: one step back; also clears STUCK
+                        event = Indexer.MODE == Indexer.Mode.GATE ? "indexer closed (unclog)" : "indexer one step back (unclog)";
+                    }
+                }
+                if (!gamepad1.y) {
+                    yHoldArmed = false;
+                } else if (yHoldArmed && yPress.milliseconds() >= GATE_SERVICE_HOLD_MS && Indexer.MODE == Indexer.Mode.GATE) {
+                    yHoldArmed = false;
+                    gateService = true;
+                    cancelShot("gate service");
+                    shooter.indexer().manual(0.0);
+                    event = "GATE SERVICE (Y held): right stick up / down turns the gate; Y = closed here; B = cancel";
                 }
             }
             // Right trigger: short press OUT / in, held DEFENDER_BLOCK_HOLD_MS BLOCK (acts on letting go /
@@ -693,7 +733,7 @@ public class JohnTeleOp extends LinearOpMode {
 
             double stickFwd = deadband(-gamepad1.left_stick_y);
             double stickLeft = deadband(-gamepad1.left_stick_x);
-            double stickTurn = deadband(-gamepad1.right_stick_x);
+            double stickTurn = gateService ? 0.0 : deadband(-gamepad1.right_stick_x);   // service: right stick = gate
             boolean sticksMoved = Math.max(Math.abs(stickFwd), Math.max(Math.abs(stickLeft), Math.abs(stickTurn)))
                     > CANCEL_STICK;
 
@@ -1129,7 +1169,7 @@ public class JohnTeleOp extends LinearOpMode {
                 double a = driverFacing() - (degraded ? fallback.heading() : pose.heading());
                 robotForward = stickFwd * Math.cos(a) - stickLeft * Math.sin(a);
             }
-            double intakePower = gamepad1.b ? -Intake.POWER : intakeOn ? Intake.POWER : 0.0;
+            double intakePower = gamepad1.b && !gateService ? -Intake.POWER : intakeOn ? Intake.POWER : 0.0;
             if (Math.abs(robotForward) >= INTAKE_LEAD_MIN) {
                 intake.only(robotForward > 0 ? Intake.Side.B : Intake.Side.A, intakePower);   // +X is the B end
             } else {
@@ -1142,6 +1182,13 @@ public class JohnTeleOp extends LinearOpMode {
             // important first; warnings only when something is wrong. TELEMETRY_DETAILS adds the rest.
             String zone = ShootingZone.problem(pose.x(), pose.y(), target[0], target[1], tracker.upAudience(),
                     ZONE_TOLERANCE_IN, ZONE_TOLERANCE_DEG);
+            if (gateService) {
+                telemetry.addLine(String.format(Locale.US, "GATE SERVICE: right stick up/down turns the gate (%.0f deg)",
+                        shooter.indexer().degrees()));
+                telemetry.addLine("Y = it is CLOSED (vertical down) here;  B = cancel");
+            } else if (shooter.indexer().zeroUnsure()) {
+                telemetry.addLine("!!! GATE ZERO UNSURE: not vertical down when closed? hold Y");
+            }
             if (startUnknown) {
                 telemetry.addLine("!!! START POSE UNKNOWN: hold Back on tags");
             }

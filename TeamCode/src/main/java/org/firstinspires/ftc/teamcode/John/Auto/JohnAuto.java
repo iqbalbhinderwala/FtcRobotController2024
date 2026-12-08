@@ -368,10 +368,8 @@ public class JohnAuto extends LinearOpMode {
     /** After this long in INIT, warn if the camera has not seen a HIVE tag. */
     public static double CAMERA_CHECK_S = 2.0;
     /**
-     * At START the prong is closed (vertical, holding the preload). If the encoder reads it more than
-     * this far off, the count is wrong (open issue, 2026-12-02: counts 160-230 deg off after OpMode
-     * changes): trust the prong, zero here, log a WARNING with the reading. Below it: eyeballing at the
-     * zero, kept.
+     * At START the prong is closed (vertical, holding the preload) and the Auto zeroes it there, always
+     * (2026-12-07). A count further off than this is noted in the log (the gate moved, or a bad count).
      */
     public static double START_PRONG_REZERO_DEG = 15.0;
 
@@ -653,14 +651,12 @@ public class JohnAuto extends LinearOpMode {
             logEvent(String.format(Locale.US, "WARNING at START: the camera has seen no HIVE tag yet (%.1f s of INIT, "
                     + "%d frames)", initTimer.seconds(), initFrames));
         }
+        // Gate zero (Indexer, 2026-12-07): the Auto always zeroes at START, preloaded = closed
         double prongAtStart = shooter.indexer().readDegreesNow();
-        if (Math.abs(prongAtStart) > START_PRONG_REZERO_DEG) {
-            shooter.indexer().rezero();
-            logEvent(String.format(Locale.US, "WARNING at START: the prong encoder read %.1f deg with the prong closed "
-                    + "(preloaded): zeroed here", prongAtStart));
-        } else {
-            logEvent(String.format(Locale.US, "prong at START: %.1f deg (closed; zero kept)", prongAtStart));
-        }
+        shooter.indexer().rezero();
+        logEvent(String.format(Locale.US, "gate zeroed at START (preloaded: closed); the count read %.1f deg%s",
+                prongAtStart, Math.abs(prongAtStart) > START_PRONG_REZERO_DEG ? " (far off: the gate was moved, "
+                        + "or the count was wrong)" : ""));
         logEvent("variant: " + VARIANT);
         logEvent(pinpointMemory.note());
         if (planB()) {

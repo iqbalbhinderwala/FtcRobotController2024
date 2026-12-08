@@ -164,61 +164,121 @@ public class Indexer {
     private double fastStartMs;
 
     /**
-     * The encoder is zeroed once per app session, at the first INIT (the prong must be closed, vertical
-     * down, then); every later OpMode keeps that zero (TeleOp goes on from Auto's, also after a restart
-     * mid-match). A restart of the Robot Controller app zeroes it again. rezero() (Mechanism Test: Back)
-     * takes the current position as closed. Open issue (2026-12-02): runs started 160-230 deg off and
-     * the prong swung at START (r3088-r3092, the Train Recorder after r3117); the first loop logs the
-     * count across OpModes ("indexer INIT: ...") to find out why.
+     * GATE ZERO (2026-12-07). The encoder only counts movement (no absolute position, no hard stop),
+     * so "closed = 0" is only as good as the gate's position when it was zeroed. Rules:
+     *  - Auto zeroes at START, always (preloaded = closed): it calls rezero().
+     *  - Any other OpMode, at its first update() (START): if the gate is UNTOUCHED since the last
+     *    OpMode of this app session (the hub count at INIT within TOUCHED_DEG of that OpMode's last real
+     *    read), the count is kept (also after an Auto that stopped with the gate open: it closes at
+     *    START). If it was MOVED BY HAND, or there is NO RECORD (first OpMode since the app started), it
+     *    is zeroed at START as closed: the drivers' rule is "the gate is closed at START". That zero
+     *    is assumed, so zeroUnsure() says so until it is confirmed (rezero(), e.g. the TeleOp's gate
+     *    service).
+     *  - An Expansion Hub reset with the gate away from closed also makes it unsure.
+     *  - The very last read of an OpMode (during STOP) often comes back 0: a jump to 0 of more than
+     *    FAKE_ZERO_TICKS in one loop is not recorded.
+     * Before (2026-12-02 .. 12-06): one zero per app session, at the first INIT, wherever the gate was;
+     * an OpMode zeroed with the gate open, then closed by hand, swung it open at the next START.
      */
-    private static boolean zeroedThisSession;
-    /**
-     * Root-causing the zero (open issue): the hub count of the last two reads of the previous OpMode (the
-     * very last one reads 0 during STOP) and when, so the next INIT can log how far the count moved
-     * in between, before anything resets it.
-     */
-    private static int prevRaw = Integer.MIN_VALUE, prevRaw2 = Integer.MIN_VALUE;
-    private static long prevRawAtMs;
+    public static double TOUCHED_DEG = 10;
+    public static int FAKE_ZERO_TICKS = 8;
+    /** The last real hub count of any OpMode this app session (MIN_VALUE: none), its offset, and when. */
+    private static int sessionLastRaw = Integer.MIN_VALUE;
+    private static int sessionOffset;
+    private static long sessionLastAtMs;
     private String startNote;
+    private boolean started;
+    private boolean zeroAtStart;
+    private boolean unsure;
+    private String unsureWhy = "";
+    /** Gate service (TeleOp): the motor runs open-loop at manualPower, no position control. */
+    private boolean manual;
+    private double manualPower;
 
     public Indexer(HardwareMap hardwareMap) {
         motor = hardwareMap.get(DcMotorEx.class, "indexer");
         motor.setDirection(REVERSED ? DcMotorSimple.Direction.REVERSE : DcMotorSimple.Direction.FORWARD);
         int initRaw = motor.getCurrentPosition();   // before any reset: how far the count moved since the last OpMode
-        boolean zeroNow = !zeroedThisSession || MODE == Mode.STEPS;
-        startNote = String.format(Locale.US, "indexer INIT: hub count %d (%.1f deg)%s; %s", initRaw,
-                initRaw / TICKS_PER_REV * 360.0,
-                prevRaw == Integer.MIN_VALUE ? ", first OpMode of this app session"
-                        : String.format(Locale.US, ", the last OpMode's last reads %d / %d (%.1f deg) %.1f s earlier",
-                        prevRaw2, prevRaw, prevRaw2 / TICKS_PER_REV * 360.0,
-                        (System.currentTimeMillis() - prevRawAtMs) / 1000.0),
-                zeroNow ? "zeroed here" : "zero kept from the session");
-        if (zeroNow) {
-            motor.setMode(DcMotor.RunMode.STOP_AND_RESET_ENCODER);   // positions count from here (closed)
-            zeroedThisSession = true;
+        String decision;
+        if (MODE == Mode.STEPS) {
+            motor.setMode(DcMotor.RunMode.STOP_AND_RESET_ENCODER);   // v2: positions count from here
+            decision = "STEPS: zeroed here";
+        } else if (sessionLastRaw == Integer.MIN_VALUE) {
+            zeroAtStart = true;
+            unsureWhy = "no record of the gate since the app started";
+            decision = "no record (first OpMode since the app started): zero at START as closed";
+        } else {
+            double moved = (initRaw - sessionLastRaw) / TICKS_PER_REV * 360.0;
+            if (Math.abs(moved) > TOUCHED_DEG) {
+                zeroAtStart = true;
+                unsureWhy = String.format(Locale.US, "the gate moved %.0f deg by hand since the last OpMode", moved);
+                decision = String.format(Locale.US, "moved %.0f deg since: zero at START as closed", moved);
+            } else {
+                offsetTicks = sessionOffset;
+                decision = String.format(Locale.US, "untouched (%.1f deg): count kept, the gate at %.0f deg",
+                        moved, (initRaw + offsetTicks) / TICKS_PER_REV * 360.0);
+            }
         }
-        motor.setTargetPosition(0);
+        startNote = String.format(Locale.US, "gate INIT: hub count %d%s; %s", initRaw,
+                sessionLastRaw == Integer.MIN_VALUE ? ""
+                        : String.format(Locale.US, ", the last OpMode left %d %.1f s earlier", sessionLastRaw,
+                        (System.currentTimeMillis() - sessionLastAtMs) / 1000.0),
+                decision);
+        motor.setTargetPosition(ticks(CLOSED_DEG) - offsetTicks);
         motor.setMode(DcMotor.RunMode.RUN_TO_POSITION);
         motor.setZeroPowerBehavior(DcMotor.ZeroPowerBehavior.BRAKE);
-        targetSent = 0;
+        targetSent = ticks(CLOSED_DEG);
     }
 
     /** GATE: the prong is closed (vertical down) right now: count from here, and stay closed. */
     public void rezero() {
         offsetTicks = 0;
+        manual = false;
         motor.setMode(DcMotor.RunMode.STOP_AND_RESET_ENCODER);
         motor.setTargetPosition(0);
         motor.setMode(DcMotor.RunMode.RUN_TO_POSITION);
+        runToPosition = true;
         targetSent = 0;
         powerSent = Double.NaN;
-        zeroedThisSession = true;
-        prevRaw = 0;   // the next OpMode's INIT log compares with this zero
-        prevRaw2 = 0;
-        prevRawAtMs = System.currentTimeMillis();
+        lastRawTicks = 0;
+        sessionLastRaw = 0;   // the next OpMode compares with this zero
+        sessionOffset = 0;
+        sessionLastAtMs = System.currentTimeMillis();
+        zeroAtStart = false;
+        unsure = false;
+        unsureWhy = "";
         open = false;
         gateDeg = CLOSED_DEG;
         state = State.RUNNING;
         retries = 0;
+    }
+
+    /** The zero was assumed (START by the drivers' rule) or a hub reset may have moved the gate. */
+    public boolean zeroUnsure() {
+        return unsure;
+    }
+
+    public String zeroUnsureWhy() {
+        return unsureWhy;
+    }
+
+    /** Gate service: run the motor open-loop at {@code power} (brakes at 0); no position control, no jam checks. */
+    public void manual(double power) {
+        manual = true;
+        manualPower = power;
+        fastOpening = false;
+    }
+
+    /** Leaves manual: position control again, to the target it had (the zero unchanged). */
+    public void endManual() {
+        manual = false;
+        runToPosition = false;
+        targetSent = Integer.MIN_VALUE;
+        powerSent = Double.NaN;
+    }
+
+    public boolean inManual() {
+        return manual;
     }
 
     /**
@@ -287,7 +347,22 @@ public class Indexer {
     /** Reads the position, handles jams and drives toward the target. Call every loop. */
     public void update() {
         event = null;
+        String zeroEvent = null;
+        if (!started) {
+            started = true;
+            if (zeroAtStart) {   // moved by hand / no record: the drivers' rule, closed at START
+                double read = readDegreesNow();
+                String why = unsureWhy;
+                rezero();
+                unsure = true;
+                unsureWhy = why;
+                zeroEvent = String.format(Locale.US, "gate zeroed at START as closed (%s; it read %.0f deg): if it "
+                        + "is not vertical down, fix it (TeleOp: hold Y)", why, read);
+            }
+        }
+        boolean resetNow = false;
         if (HubReads.resets() != hubResetsSeen) {
+            resetNow = true;
             // The Expansion Hub lost power: its encoder counts from 0 again where the prong stands (it
             // does not move without power), and the motor is back in its defaults. Keep the angle and
             // send everything again.
@@ -300,19 +375,43 @@ public class Indexer {
             appliedTolerance = Integer.MIN_VALUE;
             motor.setZeroPowerBehavior(DcMotor.ZeroPowerBehavior.BRAKE);
             event = "indexer: Expansion Hub reset, settings sent again (angle kept)";
+            if (Math.abs(degrees - CLOSED_DEG) > TOUCHED_DEG) {   // unpowered away from closed: it may have moved
+                unsure = true;
+                unsureWhy = String.format(Locale.US, "Expansion Hub reset with the gate at %.0f deg", degrees);
+            }
         }
         applyGains();
         lastAmps = Double.NaN;   // only read this loop while a step is under way
-        lastRawTicks = motor.getCurrentPosition();
-        prevRaw2 = prevRaw;
-        prevRaw = lastRawTicks;
-        prevRawAtMs = System.currentTimeMillis();
+        int raw = motor.getCurrentPosition();
+        // The read during STOP often comes back 0: not a real position, not recorded for the next OpMode
+        boolean fakeZero = raw == 0 && !resetNow && Math.abs(lastRawTicks) > FAKE_ZERO_TICKS;
+        lastRawTicks = raw;
+        if (!fakeZero) {
+            sessionLastRaw = raw;
+            sessionOffset = offsetTicks;
+            sessionLastAtMs = System.currentTimeMillis();
+        }
         if (startNote != null) {
             // The first loop after START: the count at INIT and now (did it move during INIT?)
             event = String.format(Locale.US, "%s; at START: hub count %d", startNote, lastRawTicks);
             startNote = null;
         }
+        if (zeroEvent != null) {
+            event = event == null ? zeroEvent : event + "; " + zeroEvent;
+        }
         degrees = (lastRawTicks + offsetTicks) / TICKS_PER_REV * 360.0;
+        if (manual) {   // gate service: open-loop, the driver watches the gate
+            if (runToPosition || targetSent != Integer.MIN_VALUE) {
+                motor.setMode(DcMotor.RunMode.RUN_WITHOUT_ENCODER);
+                runToPosition = false;
+                targetSent = Integer.MIN_VALUE;
+            }
+            if (manualPower != powerSent) {
+                motor.setPower(manualPower);
+                powerSent = manualPower;
+            }
+            return;
+        }
         double now = timer.milliseconds();
         int target = targetTicks();
         if (target != checkedTarget) {
