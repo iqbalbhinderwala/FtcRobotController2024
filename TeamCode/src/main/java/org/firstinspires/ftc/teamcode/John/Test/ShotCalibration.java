@@ -25,6 +25,7 @@ import org.firstinspires.ftc.teamcode.John.Hardware.Flywheel;
 import org.firstinspires.ftc.teamcode.John.Hardware.Intake;
 import org.firstinspires.ftc.teamcode.John.Hardware.Indexer;
 import org.firstinspires.ftc.teamcode.John.Hardware.Shooter;
+import org.firstinspires.ftc.teamcode.John.Pedro.QuietHold;
 import org.firstinspires.ftc.teamcode.John.Pedro.Constants;
 import org.firstinspires.ftc.teamcode.John.Pedro.DriveLog;
 import org.firstinspires.ftc.teamcode.John.Pedro.OdometryWatchdog;
@@ -519,7 +520,7 @@ public class ShotCalibration extends LinearOpMode {
                 } else {
                     DrivePowers powers = ManualDrive.fieldCentric(stickFwd * DRIVE_SCALE, stickLeft * DRIVE_SCALE,
                             stickTurn * TURN_SCALE, pose.heading(), -driverFacing());
-                    ManualDrive.driveOrHold(follower, powers);
+                    QuietHold.driveOrHold(follower, powers);   // no hum at a near-miss hold (QuietHold)
                 }
             }
             follower.update();

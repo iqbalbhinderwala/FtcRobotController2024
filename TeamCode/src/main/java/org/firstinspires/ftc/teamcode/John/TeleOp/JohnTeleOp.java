@@ -28,6 +28,7 @@ import org.firstinspires.ftc.teamcode.John.Hardware.Defender;
 import org.firstinspires.ftc.teamcode.John.Hardware.Indexer;
 import org.firstinspires.ftc.teamcode.John.Hardware.Intake;
 import org.firstinspires.ftc.teamcode.John.Hardware.Shooter;
+import org.firstinspires.ftc.teamcode.John.Pedro.QuietHold;
 import org.firstinspires.ftc.teamcode.John.Pedro.Constants;
 import org.firstinspires.ftc.teamcode.John.Pedro.OdometryWatchdog;
 import org.firstinspires.ftc.teamcode.John.Pedro.PathWatcher;
@@ -1016,7 +1017,7 @@ public class JohnTeleOp extends LinearOpMode {
                     double turn = Math.max(-AIM_ASSIST_MAX_TURN, Math.min(AIM_ASSIST_MAX_TURN, locked.turn()));
                     follower.manual(new DrivePowers(locked.forward(), locked.strafe(), turn));
                 } else if (holdMode) {
-                    ManualDrive.driveOrHold(follower, powers);
+                    QuietHold.driveOrHold(follower, powers);   // no hum at a near-miss hold (QuietHold)
                 } else {
                     follower.manual(powers);
                 }
