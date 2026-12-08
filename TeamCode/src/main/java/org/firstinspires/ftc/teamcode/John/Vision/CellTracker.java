@@ -221,6 +221,11 @@ public class CellTracker {
         return upAudience;
     }
 
+    /** Drops the CELL sightings: their positions came from a pose that has since been corrected. */
+    public void forgetSightings() {
+        sightings.clear();
+    }
+
     /** Sets the up CELL by hand (or from an assumption), STEADY; the camera still corrects it. */
     public void setUpAudience(boolean audience) {
         hiveState = HiveState.STEADY;

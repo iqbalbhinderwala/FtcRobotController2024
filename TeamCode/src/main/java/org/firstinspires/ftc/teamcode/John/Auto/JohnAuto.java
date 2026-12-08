@@ -124,6 +124,17 @@ import java.util.function.Supplier;
  * friction at 12-15 in/s).
  * STEP_MODE (testing) waits for gamepad1 Y before each stage and turns the park deadline off.
  *
+ * PLAN B ([John] Auto Plan B, JohnAutoPlanB; 2026-12-07, for a stronger partner): John starts on the
+ * Game Setup tile's column at the FAR wall (red names: C6 / B6; blue: the same spot rotated), camera
+ * wall flush on it, and waits without moving, the flywheel on, out of the partner's way. The CELL in
+ * front of him (red: the far one) comes up when the HIVE tips; until then its tags face away. Once
+ * the camera sees it up, he waits for the HIVE to be all the way up (the CELL's tag height near
+ * HiveTags.cellZ(true) and steady), takes the position along the wall from the tags (the Game Setup
+ * tile may be wrong: r3608 started a tile off), then shoots the preloaded balls exactly as volley 1
+ * (step off only as far as the turn needs, aim, volley, one retry) and parks with the regular park.
+ * No tip: he keeps the balls and parks. Plan B keeps time for a blocked first park try plus the drive
+ * to the other end (parkReserveS): he is idle anyway, and the partner may already be parked there.
+ *
  * Every run is logged to /sdcard/FIRST/john_v3_logs/r<run>_john_auto_<time>.csv: one row per loop
  * and an event row per decision. The last pose and the up CELL go to the blackboard for
  * [John] TeleOp (preselected), which starts from them.
@@ -410,6 +421,19 @@ public class JohnAuto extends LinearOpMode {
      * John v2 (gear belt): spin-up about 2.1 s; with 1.6 the volley 2 still waited 1.25 s aimed (r1061).
      */
     public static boolean SPIN_AT_START = true;
+    /** Plan B: the CELL in front counts as up once the camera confirmed it within this. */
+    public static double PLAN_B_CONFIRM_MS = 500;
+    /** Plan B: "all the way up" = its tags within this of HiveTags.cellZ(true) (the camera reads ~1" high)... */
+    public static double PLAN_B_UP_TOLERANCE_IN = 1.5;
+    /** ...and moving less than PLAN_B_STEADY_IN over PLAN_B_STEADY_MS (r3608: 45.7 -> 49.0 in 0.1 s while rising). */
+    public static double PLAN_B_STEADY_IN = 0.5;
+    public static double PLAN_B_STEADY_MS = 500;
+    /** Plan B: steady but never that high (camera bias): go on this long after the CELL was first seen up. */
+    public static double PLAN_B_SETTLE_MAX_S = 3.0;
+    /** Plan B: at most this long for a steady tag fix along the wall (START_MAX_SPREAD_IN) after the HIVE is up. */
+    public static double PLAN_B_FIX_MAX_S = 1.5;
+    /** Plan B park budget: a first park try blocked (one BLOCKED, no retry) before the drive to the other end. */
+    public static double PLAN_B_BLOCKED_TRY_S = 0.9;
     public static double SPIN_LEAD_S = 2.8;
     public static double PARK_SPEED_IPS = 15.0;
     /** Turning back to the wall before the GARDEN. */
@@ -467,6 +491,11 @@ public class JohnAuto extends LinearOpMode {
     private Aimer.Result aimResult = Aimer.Result.FAILED;
     /** The camera confirmed which CELL is up after the GARDEN. */
     private boolean upKnown;
+    /** Plan B ([John] Auto Plan B): the start pose, the wait for the HIVE and the fix along the wall. */
+    private Pose planBStart;
+    private final java.util.ArrayDeque<double[]> planBHeights = new java.util.ArrayDeque<>();
+    private double planBUpS = Double.NaN, planBSettledS = Double.NaN;
+    private final TagLocalizer planBFix = new TagLocalizer(START_SAMPLES);
     /** This park has gone to (or is going to) the other end already: no second switch. */
     private boolean otherEndTried;
     /** The last volley did all its indexer steps (John holds no balls). */
@@ -529,7 +558,7 @@ public class JohnAuto extends LinearOpMode {
             hubs.clear();
             pinpointMemory.initLoop(initTimer.seconds());
             telemetry.addLine(pinpointMemory.telemetryLine());
-            Pose wall = settings.startPose();
+            Pose wall = wallStart(settings);
             HiveCamera.Frame initFrame = camera.poll();
             if (initFrame != null) {
                 initFrames++;
@@ -544,14 +573,25 @@ public class JohnAuto extends LinearOpMode {
                 telemetry.addLine(String.format(Locale.US, "!!! PRONG reads %.0f deg (closed = 0): it will be zeroed "
                         + "at START (the preloaded prong is closed). Check it is vertical down.", prongDeg));
             }
-            String cameraWarning = cameraWarning(initTimer.seconds(), initFrames, initFramesWithTags);
+            String cameraWarning = cameraWarning(initTimer.seconds(), initFrames,
+                    planB() ? Math.max(1, initFramesWithTags) : initFramesWithTags);   // plan B: no tag until the tip
             if (cameraWarning != null) {
                 telemetry.addLine("!!! " + cameraWarning);
             }
             Pose start = startPose(wall, startFix);
             if (haveSettings) {
                 telemetry.addLine("Game Setup:");
-                settings.addTelemetry(telemetry, false);
+                if (planB()) {
+                    telemetry.addData("Plan", "B: wait at the far wall for the HIVE, shoot, park");
+                    telemetry.addData("Alliance", "%s", settings.alliance());
+                    telemetry.addData("Start tile", "%s (red names; blue: the same spot rotated)", tileName(settings));
+                    telemetry.addData("Start delay", "%.0f s", settings.delayS());
+                    telemetry.addData("Park end", "%s", settings.parkEndName());
+                    telemetry.addLine("Place John with the camera wall flush on the FAR wall (blue: the same spot rotated), "
+                            + "shooter facing the field. The camera sees no tags until the HIVE tips: that is expected.");
+                } else {
+                    settings.addTelemetry(telemetry, false);
+                }
                 if (startFix.count() >= MIN_START_SAMPLES) {
                     telemetry.addData("Camera: along the wall", "Y %.1f (tile %.1f, %+.1f), spread %.1f, %d readings%s",
                             startFix.y(), wall.y(), startFix.y() - wall.y(), startFix.ySpread(), startFix.count(),
@@ -592,21 +632,23 @@ public class JohnAuto extends LinearOpMode {
             return;
         }
 
-        log = new CsvLog("john_auto", LOG_HEADER);
+        log = new CsvLog(planB() ? "john_auto_planb" : "john_auto", LOG_HEADER);
         LoopProfiler prof = new LoopProfiler("auto", "reads", "misc", "follower", "watchdog", "camera", "routine",
                 "shooter", "telemetry", "dashboard", "log");
         clock.reset();
         hubResetsAtStart = HubReads.resets();
-        Pose start = startPose(settings.startPose(), startFix);
+        Pose start = startPose(wallStart(settings), startFix);
+        planBStart = start;
         follower.setPose(start);
         watchdog.poseSet();
         follower.update();
         follower.hold(start);
         gamepad1.resetEdgeDetection();
-        String startWarning = cameraWarning(initTimer.seconds(), initFrames, initFramesWithTags);
+        String startWarning = cameraWarning(initTimer.seconds(), initFrames,
+                planB() ? Math.max(1, initFramesWithTags) : initFramesWithTags);   // plan B: no tag until the tip
         if (startWarning != null) {
             logEvent("WARNING at START: " + startWarning);
-        } else if (!cameraSawTags) {
+        } else if (!cameraSawTags && !planB()) {
             // Started before CAMERA_CHECK_S of INIT (r3081: no tag all Auto, nothing said at the start)
             logEvent(String.format(Locale.US, "WARNING at START: the camera has seen no HIVE tag yet (%.1f s of INIT, "
                     + "%d frames)", initTimer.seconds(), initFrames));
@@ -621,17 +663,20 @@ public class JohnAuto extends LinearOpMode {
         }
         logEvent("variant: " + VARIANT);
         logEvent(pinpointMemory.note());
-        logEvent(String.format(Locale.US, "start: %s %s at %s (%s), delay %.0f s", settings.alliance(), settings.tile(),
+        if (planB()) {
+            logEvent("PLAN B: wait at the far wall for the HIVE, shoot, park");
+        }
+        logEvent(String.format(Locale.US, "start: %s %s at %s (%s), delay %.0f s", settings.alliance(), tileName(settings),
                 Drawing.format(start), useCamera(startFix)
                         ? String.format(Locale.US, "camera Y, %d readings, tile %+.1f", startFix.count(),
-                                startFix.y() - settings.startPose().y())
+                                startFix.y() - wallStart(settings).y())
                         : "tile Y", settings.delayS()));
 
         Scheduler.reset();
         Scheduler.schedule(sequential(
                 waitMs(settings.delayS() * 1000.0),
                 race(mainRoutine(), waitUntil(() ->
-                        AUTO_S - autoSeconds() <= parkSeconds(follower.pose()) + PARK_MARGIN_S + PARK_BLOCK_RESERVE_S)),
+                        AUTO_S - autoSeconds() <= parkSeconds(follower.pose()) + PARK_MARGIN_S + parkReserveS(follower.pose()))),
                 instant(() -> {
                     if (!routineDone) {
                         logEvent(String.format(Locale.US, "time to park: %.1f s left, park about %.1f s from %s",
@@ -717,14 +762,14 @@ public class JohnAuto extends LinearOpMode {
             if (HubReads.resets() != hubResetsAtStart) {
                 telemetry.addLine("!!! EXPANSION HUB LOST POWER: check the battery / cables");
             }
-            if (!cameraSawTags) {
+            if (!cameraSawTags && !planB()) {
                 // r3081: the camera saw nothing all Auto; volley 1 aimed by calculation, volley 2 skipped
                 telemetry.addLine("!!! CAMERA: NO TAG SEEN THIS RUN");
             }
             telemetry.addData("Time", STEP_MODE ? "%.1f s autonomous (%.1f s with the Y waits)" : "%.1f s",
                     autoSeconds(), clock.seconds());
             telemetry.addData("Step", step);
-            telemetry.addData("Alliance / tile", "%s / %s", settings.alliance(), settings.tile());
+            telemetry.addData("Alliance / tile", "%s / %s%s", settings.alliance(), tileName(settings), planB() ? " (plan B)" : "");
             telemetry.addData("Pose (FTC)", Drawing.format(pose));
             telemetry.addData("Target", "%s CELL (%.1f, %.1f), %s", tracker.upCellName(), target[0], target[1],
                     tracker.source());
@@ -763,6 +808,9 @@ public class JohnAuto extends LinearOpMode {
     // =========================================================================
 
     private Command mainRoutine() {
+        if (planB()) {
+            return planBRoutine();
+        }
         return sequential(
                 instant(() -> {
                     if (SPIN_AT_START) {
@@ -803,6 +851,146 @@ public class JohnAuto extends LinearOpMode {
                 instant(() -> routineDone = true));
     }
 
+    // =========================================================================
+    // Plan B ([John] Auto Plan B)
+    // =========================================================================
+
+    /** [John] Auto Plan B overrides this. */
+    protected boolean planB() {
+        return false;
+    }
+
+    /** The start against the wall: the Game Setup tile; plan B: that column on the far wall, turned round. */
+    private Pose wallStart(AutoSettings settings) {
+        Pose a = settings.startPose();
+        if (!planB()) {
+            return a;
+        }
+        Pose r = red(a);
+        return field(new Pose(-r.x(), r.y(), normalize(r.heading() + Math.PI)));
+    }
+
+    /** The start tile in red names (blue: the same spot rotated): C1 / B1; plan B C6 / B6. */
+    private String tileName(AutoSettings settings) {
+        return planB() ? settings.tile().name().replace('1', '6') : settings.tile().name();
+    }
+
+    /**
+     * Plan B: wait (not moving, flywheel on) until the CELL in front is up and the HIVE all the way up,
+     * correct the position along the wall from the tags, then volley 1 as in mainRoutine. No tip: the
+     * park deadline ends the wait (the balls stay in).
+     */
+    private Command planBRoutine() {
+        return sequential(
+                instant(() -> {
+                    if (SPIN_AT_START) {
+                        shooter.setSpin(true);
+                        logEvent("flywheel on at the start (for the volley after the tip)");
+                    }
+                    logEvent("plan B: waiting for the HIVE to tip (the CELL in front up: its tags face us)");
+                }),
+                label("wait for the HIVE"),
+                waitUntil(this::planBReady),
+                lazy(this::planBFixAlongWall),
+                // From here a copy of volley 1 (mainRoutine), guarded by the time left (the tip may be late)
+                label("step off the wall and aim 1"),
+                guard("volley 1", () -> DRIVE_OVERHEAD_S + AIM_S + VOLLEY_S, follower::pose, () -> sequential(
+                        limit("step off the wall and aim 1", STEP_AIM_MAX_S, sequential(lazy(this::stepOffWall), aim())),
+                        label("shoot 1"),
+                        limit("volley 1", SHOT_MAX_S, volley("volley 1", Shooter.INDEXER_STEPS_PER_VOLLEY, 0)))),
+                lazy(() -> emptied || parkNow ? instant(() -> { }) : sequential(
+                        instant(() -> logEvent("volley 1 did not finish: one more try")),
+                        label("retry volley 1"),
+                        guard("retry volley 1", () -> AIM_S + VOLLEY_S, follower::pose,
+                                () -> limit("retry volley 1", VOLLEY_MAX_S + AIM_S,
+                                        sequential(aim(), volley("volley 1 retry", Shooter.INDEXER_STEPS_PER_VOLLEY, 0)))))),
+                instant(() -> routineDone = true));
+    }
+
+    /**
+     * Plan B, every loop while waiting: the CELL in front seen up (field: blue's audience CELL, red's
+     * far one), then all the way up and steady (PLAN_B_*), then a tag fix along the wall.
+     */
+    private boolean planBReady() {
+        double now = autoSeconds();
+        if (Double.isNaN(planBUpS)) {
+            if (tracker.upAudience() != blue || tracker.msSinceConfirmed() >= PLAN_B_CONFIRM_MS) {
+                return false;
+            }
+            planBUpS = now;
+            logEvent(String.format(Locale.US, "plan B: the camera sees the CELL in front up (the HIVE tips) at %.1f s", now));
+        }
+        if (Double.isNaN(planBSettledS)) {
+            double h = tracker.upHeight();
+            if (!Double.isNaN(h)) {
+                planBHeights.addLast(new double[]{now, h});
+            }
+            double windowS = PLAN_B_STEADY_MS / 1000.0;
+            while (!planBHeights.isEmpty() && now - planBHeights.peekFirst()[0] > windowS) {
+                planBHeights.removeFirst();
+            }
+            if (planBHeights.size() < 3 || now - planBHeights.peekFirst()[0] < 0.8 * windowS) {
+                return false;   // not enough of the last window seen yet
+            }
+            double lo = Double.POSITIVE_INFINITY, hi = Double.NEGATIVE_INFINITY;
+            for (double[] s : planBHeights) {
+                lo = Math.min(lo, s[1]);
+                hi = Math.max(hi, s[1]);
+            }
+            double last = planBHeights.peekLast()[1];
+            double fullUp = HiveTags.cellZ(true);
+            boolean up = last >= fullUp - PLAN_B_UP_TOLERANCE_IN;
+            if (hi - lo > PLAN_B_STEADY_IN || !(up || now - planBUpS >= PLAN_B_SETTLE_MAX_S)) {
+                return false;
+            }
+            planBSettledS = now;
+            planBFix.reset();
+            logEvent(String.format(Locale.US, "plan B: the HIVE is all the way up %.1f s after the tip was seen: the CELL's "
+                            + "tags at %.1f in (full up %.1f), within %.1f in for %.1f s%s", now - planBUpS, last, fullUp,
+                    hi - lo, windowS, up ? "" : " (lower than expected: going on anyway)"));
+        }
+        if (frame != null) {
+            planBFix.add(frame, follower.pose().heading());
+        }
+        return useCamera(planBFix) || now - planBSettledS >= PLAN_B_FIX_MAX_S;
+    }
+
+    /** Plan B: the position along the wall from the tags (the robot has not moved since START). */
+    private Command planBFixAlongWall() {
+        Pose here = follower.pose();
+        if (planBFix.count() < MIN_START_SAMPLES) {
+            return instant(() -> logEvent(String.format(Locale.US, "plan B: no tag fix along the wall (%d readings): "
+                    + "keeping %s", planBFix.count(), Drawing.format(here))));
+        }
+        Pose fixed = new Pose(here.x(), planBFix.alongWall(here, MIN_START_SAMPLES, RobotGeometry.LENGTH_IN / 2.0).y(),
+                here.heading());
+        return instant(() -> {
+            follower.setPose(fixed);
+            watchdog.poseSet();
+            follower.hold(fixed);
+            tracker.forgetSightings();   // seen from the old position
+            logEvent(String.format(Locale.US, "plan B: along the wall from the camera: %+.1f in (odometry Y %.1f, camera "
+                            + "%.1f, spread %.1f in, %d readings%s): now at %s", fixed.y() - here.y(), here.y(), fixed.y(),
+                    planBFix.ySpread(), planBFix.count(), useCamera(planBFix) ? "" : ", NOT steady: used anyway",
+                    Drawing.format(fixed)));
+        });
+    }
+
+    /**
+     * Kept for a blocked park on top of the estimate: PARK_BLOCK_RESERVE_S; plan B (idle anyway): a
+     * blocked first try plus the drive from that end's approach to the other end by the lane.
+     */
+    private double parkReserveS(Pose from) {
+        if (!planB()) {
+            return PARK_BLOCK_RESERVE_S;
+        }
+        boolean end = parkFromAudience(red(from));
+        Pose a = parkApproach(end);
+        double laneY = LOADING_ZONE_MAX_Y + PARK_LANE_OFF_ZONE_IN;
+        double length = PARK_BACKOFF_IN + Math.abs(a.y() - laneY) + Math.abs(a.x() - parkX(!end)) + Math.abs(laneY - parkY());
+        return Math.max(PARK_BLOCK_RESERVE_S, PLAN_B_BLOCKED_TRY_S + length / AVG_DRIVE_IPS + PARK_OVERHEAD_S);
+    }
+
     /**
      * Straight off the audience wall, just far enough to be at the aim heading without scraping, and
      * turning on the way (one path): at each point the heading is as far toward the aim as the
@@ -811,24 +999,25 @@ public class JohnAuto extends LinearOpMode {
      */
     private Command stepOffWall() {
         Pose start = red(follower.pose());
+        double side = start.x() >= 0 ? 1.0 : -1.0;   // red frame: +1 the audience wall, -1 the far wall (plan B)
         double[] t = redTarget();
         double x = start.x();
         double aim = start.heading();
         for (int i = 0; i < 3; i++) {   // the aim heading depends a little on where we stop
             aim = ShootingZone.shootingHeading(x, start.y(), t[0], t[1]);
-            x = AUDIENCE_WALL_X - maxHalfExtentX(start.heading(),
-                    start.heading() + normalize(aim - start.heading())) - TURN_MARGIN;
+            x = side * (AUDIENCE_WALL_X - maxHalfExtentX(start.heading(),
+                    start.heading() + normalize(aim - start.heading())) - TURN_MARGIN);
         }
-        double offX = Math.min(start.x(), x);
+        double offX = side > 0 ? Math.min(start.x(), x) : Math.max(start.x(), x);
         double aimHeading = aim;
         logEvent(String.format(Locale.US, "step off the wall %.1f in, turning to %.1f deg on the way",
-                start.x() - offX, Math.toDegrees(aimHeading)));
+                Math.abs(start.x() - offX), Math.toDegrees(aimHeading)));
         return watcher.follow("step off the wall", () -> {
             // Re-planned from where the robot is (also on a retry)
             Pose from = red(follower.pose());
             Pose to = new Pose(offX, from.y(), aimHeading);
             return line(field(from), field(to)).heading((curve, s) -> {
-                double redHeading = safeHeading(from, to, s);
+                double redHeading = safeHeading(from, to, s, side);
                 return blue ? normalize(redHeading + Math.PI) : redHeading;
             });
         });
@@ -839,10 +1028,10 @@ public class JohnAuto extends LinearOpMode {
      * {@code to}: the farthest turn from from's heading toward to's that keeps the robot's corner
      * TURN_MARGIN from the audience wall at that point (the whole sweep so far fits).
      */
-    private static double safeHeading(Pose from, Pose to, double s) {
+    private static double safeHeading(Pose from, Pose to, double s, double side) {
         s = Math.max(0.0, Math.min(1.0, s));
         double x = from.x() + (to.x() - from.x()) * s;
-        double room = AUDIENCE_WALL_X - TURN_MARGIN - x;
+        double room = AUDIENCE_WALL_X - TURN_MARGIN - side * x;   // side -1: from the far wall
         double turn = normalize(to.heading() - from.heading());
         double lo = 0.0, hi = 1.0;
         if (maxHalfExtentX(from.heading(), from.heading() + turn) <= room) {
@@ -1449,7 +1638,7 @@ public class JohnAuto extends LinearOpMode {
             double stageS = seconds.getAsDouble();
             double parkS = parkSeconds(end.get());
             double left = AUTO_S - autoSeconds();
-            boolean fits = stageS + parkS + PARK_MARGIN_S <= left;
+            boolean fits = stageS + parkS + PARK_MARGIN_S + (planB() ? parkReserveS(end.get()) : 0.0) <= left;
             String estimate = String.format(Locale.US, "%s: about %.1f s, then park %.1f s, %.1f s left", what, stageS,
                     parkS, left);
             if (!fits && !STEP_MODE) {
