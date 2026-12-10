@@ -15,8 +15,8 @@ import com.qualcomm.robotcore.hardware.HardwareMap;
  * one at each axial end, collecting toward the middle (RobotGeometry): intake A on the shooter's
  * left (Pedro's back end), intake B on its right (Pedro's front end).
  *
- * In the Mechanism Test both always ran together at full power, so on(side) runs both too
- * (BOTH_TOGETHER); A_REVERSED / B_REVERSED flip which way "in" is for each.
+ * on(side) runs only that side (BOTH_TOGETHER, off since 2026-12-09, runs both); A_REVERSED /
+ * B_REVERSED flip which way "in" is for each.
  */
 @Config("JohnIntake")
 public class Intake {
@@ -38,8 +38,11 @@ public class Intake {
      */
     public static boolean A_ENCODER_REVERSED = true;
     public static boolean B_ENCODER_REVERSED = true;
-    /** on(side) runs both intakes (as tested), not just the leading one. */
-    public static boolean BOTH_TOGETHER = true;
+    /**
+     * on(side) runs both intakes, not just the leading one. Off since 2026-12-09: in the GARDEN, intake
+     * B (away from the GARDEN) picked up a ball that fell from the tipped CELL; only the leading one runs.
+     */
+    public static boolean BOTH_TOGETHER = false;
     /** Time to keep running after the robot stops, so the last ball gets pulled in. */
     public static double SETTLE_MS = 300;
 

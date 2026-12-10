@@ -531,6 +531,7 @@ public class JohnAuto extends LinearOpMode {
         telemetry = new MultipleTelemetry(telemetry, dashboard.getTelemetry());
 
         HubReads hubs = new HubReads(hardwareMap);   // bulk reads: clear() at the top of each loop
+        shooter = new Shooter(hardwareMap);   // first: the gate brakes again (the SDK sets every motor to FLOAT at INIT)
         foresight = Constants.foresightConfig();
         PinpointMemory pinpointMemory = new PinpointMemory(hardwareMap);   // before Pedro's IMU recalibration
         follower = Constants.create(hardwareMap, foresight);
@@ -538,7 +539,6 @@ public class JohnAuto extends LinearOpMode {
         watchdog = new OdometryWatchdog(hardwareMap, "auto");
         watcher = new PathWatcher(follower, this::logEvent);
         camera = new HiveCamera(hardwareMap);
-        shooter = new Shooter(hardwareMap);
         intake = new Intake(hardwareMap);
         boolean haveSettings = AutoSettings.isSaved(blackboard);
         AutoSettings settings = new AutoSettings(blackboard);
@@ -688,7 +688,13 @@ public class JohnAuto extends LinearOpMode {
                 race(limit("park", PARK_MAX_S, lazy(this::park)),
                         waitUntil(() -> AUTO_S - autoSeconds() <= PARK_DASH_S && !inLoadingZone(red(follower.pose())))),
                 lazy(() -> inLoadingZone(red(follower.pose())) ? instant(() -> { }) : parkDash()),
-                instant(() -> step = "done")));
+                instant(() -> {
+                    step = "done";
+                    // Parked: drive motors off (braked), no holding. Pedro's hold pushed 0.2-0.3 into the wall
+                    // and flipped two wheels back and forth until the end: the robot shook (r3621, r3636)
+                    follower.manual(DrivePowers.zero());
+                    logEvent("done: drive off (braked) at " + Drawing.format(follower.pose()));
+                })));
 
         lastLoopS = clock.seconds();
         while (opModeIsActive()) {

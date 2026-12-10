@@ -64,11 +64,20 @@ public class CellTracker {
     private boolean still;
     private double lastSeenMs = Double.NEGATIVE_INFINITY;
     private double lastConfirmedMs = Double.NEGATIVE_INFINITY;
+    /** Where the robot was at the last camera confirmation (null: none yet). */
+    private Pose lastConfirmedPose;
     private double upHeight = Double.NaN;
     private double upHeightMs = Double.NEGATIVE_INFINITY;
     private int lowFrames;
     private double lastCountedMs = Double.NEGATIVE_INFINITY;
     private String event;
+    /**
+     * HIVE tips seen this OpMode (2026-12-08): the up CELL changed because the camera saw it (tag
+     * heights, UP_CELL_FRAMES) or saw the HIVE start to tip (startTip). Assumptions (setUpAudience) do
+     * not count. Tips while the camera looks away are missed: a lower bound. The League Meet logs had
+     * only tag IDs (no heights), and counting from those overcounted.
+     */
+    private int tipsSeen;
 
     /** For our HIVE (red or blue), starting with the match-start up CELL. */
     public CellTracker(boolean red) {
@@ -121,11 +130,14 @@ public class CellTracker {
             upAudience = cell.audience;
             sightings.clear();
             disagreeFrames = 0;
-            event = "the camera sees the " + upCellName() + " CELL up";
+            tipsSeen++;
+            event = String.format(java.util.Locale.US, "HIVE tip %d seen: the camera sees the %s CELL up (tags at %.1f in)",
+                    tipsSeen, upCellName(), upHeight);
         } else {
             disagreeFrames = 0;
         }
         lastConfirmedMs = clock.milliseconds();
+        lastConfirmedPose = pose;
         if (cell.tags > 0) {
             sightings.addLast(new double[]{clock.milliseconds(), cell.x, cell.y});
             while (sightings.size() > 20) {
@@ -185,6 +197,12 @@ public class CellTracker {
     }
 
     /** Target {x, y}: the mean of the recent sightings, or the up CELL's nominal place. */
+    /** How far (inches) the robot is from where the camera last confirmed the up CELL (infinite: never). */
+    public double inchesSinceConfirmed(Pose now) {
+        return lastConfirmedPose == null ? Double.POSITIVE_INFINITY
+                : Math.hypot(now.x() - lastConfirmedPose.x(), now.y() - lastConfirmedPose.y());
+    }
+
     public double[] target() {
         double now = clock.milliseconds();
         double sx = 0, sy = 0;
@@ -239,8 +257,18 @@ public class CellTracker {
         lowFrames = 0;
     }
 
+    /** HIVE tips seen this OpMode (a lower bound: tips while the camera looked away are missed). */
+    public int tipsSeen() {
+        return tipsSeen;
+    }
+
     /** The HIVE was seen tipping: TIPPING, the {@code audience} CELL ends up, for TIP_SWING_MS. */
     public void startTip(boolean audience) {
+        if (audience != upAudience) {
+            tipsSeen++;
+            event = String.format(java.util.Locale.US, "HIVE tip %d seen: tipping, the %s CELL comes up", tipsSeen,
+                    audience ? "audience" : "far");
+        }
         setUpAudience(audience);
         hiveState = HiveState.TIPPING;
         tipStartMs = clock.milliseconds();

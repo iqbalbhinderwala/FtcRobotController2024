@@ -138,8 +138,7 @@ import java.util.Locale;
  *                          stick while A is held keeps the heading on the CELL; let go of the stick
  *                          (A still held) to fire. The turn stick cancels.
  *   bumpers (press)        intake on / off (toggle; A turns it off);  B (hold): intake reverse while held.
- *                          Driving toward an intake end runs only that intake; standing still (or
- *                          sideways) both
+ *                          Both intakes run, whichever way the robot drives
  *   left stick button      robot-centric: switch the stick's forward end (intake B / intake A)
  *   Y                      indexer GATE (single prong): close it (also clears STUCK); STEPS (v2): one step
  *                          (90 deg) backward, to clear a jam by hand. Not while firing
@@ -234,8 +233,6 @@ public class JohnTeleOp extends LinearOpMode {
     public static double AIM_ASSIST_KP = 1.5;
     public static double AIM_ASSIST_MAX_TURN = 0.6;
     public static double TRIM_STEP_RPM = 50;
-    /** Driving toward an intake end at least this much (stick, robot frame): only that intake runs. */
-    public static double INTAKE_LEAD_MIN = 0.15;
     /** After this long in INIT, warn if the camera has not seen a HIVE tag. */
     public static double CAMERA_CHECK_S = 2.0;
 
@@ -294,6 +291,12 @@ public class JohnTeleOp extends LinearOpMode {
     public static double WALL_SNAP_DEG = 10.0;
     /** The up CELL counts as known this long after the camera (or the autonomous) said which. */
     public static double UP_CELL_TRUST_S = 15.0;
+    /**
+     * ...and only while the robot is within this of where the camera said it (2026-12-09, r3650: confirmed
+     * on the audience side, 12 s later A on the far side, 108 in away, still trusted it and planned 115 in
+     * around the HIVE; the camera only judges standing still, so driving over it saw nothing new).
+     */
+    public static double UP_CELL_TRUST_IN = 36.0;
 
     // ---- Driving into the shooting zone ----
     /**
@@ -335,7 +338,7 @@ public class JohnTeleOp extends LinearOpMode {
     private enum Start { AUTO, WALL }
 
     private static final String LOG_HEADER = "t_s,shot,x,y,h_deg,aim_deg,target_x,target_y,target_src,"
-            + "distance,rpm_target,rpm,flywheel_mode,indexer_step,tags,up_cell,watchdog,"
+            + "distance,rpm_target,rpm,flywheel_mode,indexer_step,idx_deg,idx_target_deg,tags,up_cell,hive,up_height_in,tips_seen,watchdog,"
             + "stick_fwd,stick_left,stick_turn,heading_hold_deg,battery_v,cam_x,cam_y,cam_err_in,intake,intake_a_tps,intake_b_tps,buttons,"
             + "pod_x,pod_y,pp_vx,pp_vy,pp_w_dps,pp_loop_us," + org.firstinspires.ftc.teamcode.John.Pedro.DriveLog.HEADER + ",event";
 
@@ -381,21 +384,36 @@ public class JohnTeleOp extends LinearOpMode {
         telemetry = new MultipleTelemetry(telemetry, dashboard.getTelemetry());
 
         HubReads hubs = new HubReads(hardwareMap);   // bulk reads: clear() at the top of each loop
+        // First: the SDK has just set every motor to FLOAT; the gate brakes again only here, and balls
+        // pressed against it swing it open meanwhile (2026-12-09)
+        shooter = new Shooter(hardwareMap);
+        // Gate angle after each INIT step (2026-12-09: after an Auto, TeleOp INIT swings the gate open)
+        StringBuilder gateTrace = new StringBuilder();
+        java.util.function.Consumer<String> traceGate = step -> {
+            hubs.clear();
+            gateTrace.append(String.format(Locale.US, "%s %.0f, ", step, shooter.indexer().readDegreesNow()));
+        };
+        traceGate.accept("shooter");
         foresight = Constants.foresightConfig();
         PinpointMemory pinpointMemory = new PinpointMemory(hardwareMap);   // before Pedro's IMU recalibration
+        traceGate.accept("pinpoint");
         follower = Constants.create(hardwareMap, foresight);
+        traceGate.accept("follower");
         pinpointMemory.afterSetup();
         watcher = new PathWatcher(follower, e -> { });
         watchdog = new OdometryWatchdog(hardwareMap, "teleop");
         camera = new HiveCamera(hardwareMap);
-        shooter = new Shooter(hardwareMap);
+        traceGate.accept("camera");
         Intake intake = new Intake(hardwareMap);
+        traceGate.accept("intake");
         Defender defender = new Defender(hardwareMap);
+        traceGate.accept("defender");
         boolean defenderTriggerDown = false;
         boolean defenderHeldDone = false;
         ElapsedTime defenderPress = new ElapsedTime();
         Boolean defenderOut = null;   // null until the first press
         FallbackDrive fallback = new FallbackDrive(hardwareMap);
+        traceGate.accept("fallback");
 
         AutoSettings settings = new AutoSettings(blackboard);
         boolean haveSetup = AutoSettings.isSaved(blackboard);
@@ -431,8 +449,13 @@ public class JohnTeleOp extends LinearOpMode {
         ElapsedTime initTimer = new ElapsedTime();
         int initFrames = 0;
         int initFramesWithTags = 0;
+        double nextGateTraceS = 0.25;
         while (opModeInInit()) {
             hubs.clear();
+            if (initTimer.seconds() >= nextGateTraceS && nextGateTraceS <= 8.0) {
+                traceGate.accept(String.format(Locale.US, "INIT %.2f s", initTimer.seconds()));
+                nextGateTraceS *= 2;
+            }
             pinpointMemory.initLoop(initTimer.seconds());
             telemetry.addLine(pinpointMemory.telemetryLine());
             // The alliance comes from Game Setup; B / X only without one (B is "intake reverse" in the
@@ -610,7 +633,7 @@ public class JohnTeleOp extends LinearOpMode {
         boolean startUnknown = startFrom == Start.WALL && walls.found(MIN_START_SAMPLES) == null
                 && initVision.size() < MIN_START_SAMPLES && startFix.count() < MIN_START_SAMPLES;
         log.row(0.0, shot, start.x(), start.y(), Math.toDegrees(start.heading()), null, null, null, null, null, null,
-                null, null, null, null, tracker.upCellName(), watchdog.state(), null, null, null, null,
+                null, null, null, null, tracker.upCellName(), null, null, null, watchdog.state(), null, null, null, null,
                 shooter.flywheel().voltage(), null, null, null, intake.status(), null, null, null,
                 null, null, null, null, null, null, null, null, null, null, null, null,
                 String.format(Locale.US, "start %s at %s (%s)%s", red ? "red" : "blue", Drawing.format(start),
@@ -618,13 +641,14 @@ public class JohnTeleOp extends LinearOpMode {
                                 : wallFound != null ? walls.describe(MIN_START_SAMPLES)
                                 : visionStart != null ? "vision pose from " + initVision.size() + " frames"
                                 : startFix.count() >= MIN_START_SAMPLES ? startFix.count() + " tag readings" : "no tag fix",
-                        startUnknown ? "; START POSE UNKNOWN" : "") + "; " + pinpointMemory.note());
+                        startUnknown ? "; START POSE UNKNOWN" : "") + "; " + pinpointMemory.note()
+                        + "; gate (deg) after each INIT step: " + gateTrace);
 
         // Warn until the camera has seen a HIVE tag (r3081: an Auto with no tag at all, nothing on screen)
         boolean cameraSawTags = initFramesWithTags > 0;
         if (!cameraSawTags) {
             log.row(0.0, shot, start.x(), start.y(), Math.toDegrees(start.heading()), null, null, null, null, null, null,
-                    null, null, null, null, tracker.upCellName(), watchdog.state(), null, null, null, null,
+                    null, null, null, null, tracker.upCellName(), null, null, null, watchdog.state(), null, null, null, null,
                     shooter.flywheel().voltage(), null, null, null, intake.status(), null, null, null,
                     null, null, null, null, null, null, null, null, null, null, null, null,
                     String.format(Locale.US, "WARNING at START: the camera has seen no HIVE tag yet (%.1f s of INIT, "
@@ -1160,27 +1184,17 @@ public class JohnTeleOp extends LinearOpMode {
                 intakeOn = !intakeOn;
                 event = event == null ? (intakeOn ? "intakes on" : "intakes off") : event;
             }
-            // Driving toward an intake end: only that intake (the one meeting the balls); standing
-            // still or sideways: both. B held reverses (e.g. to clear a ball).
-            double robotForward;
-            if (ROBOT_CENTRIC) {
-                robotForward = ends * stickFwd;
-            } else {
-                double a = driverFacing() - (degraded ? fallback.heading() : pose.heading());
-                robotForward = stickFwd * Math.cos(a) - stickLeft * Math.sin(a);
-            }
+            // Both intakes whenever on (2026-12-09: no longer only the one the robot drives toward).
+            // B held reverses (e.g. to clear a ball).
             double intakePower = gamepad1.b && !gateService ? -Intake.POWER : intakeOn ? Intake.POWER : 0.0;
-            if (Math.abs(robotForward) >= INTAKE_LEAD_MIN) {
-                intake.only(robotForward > 0 ? Intake.Side.B : Intake.Side.A, intakePower);   // +X is the B end
-            } else {
-                intake.set(intakePower);
-            }
+            intake.set(intakePower);
 
             prof.lap("shooter");
             // ---- Telemetry, Dashboard, log ----
             // Short lines for the drivers (the Driver Station wraps past ~40 characters), the most
             // important first; warnings only when something is wrong. TELEMETRY_DETAILS adds the rest.
-            String zone = ShootingZone.problem(pose.x(), pose.y(), target[0], target[1], tracker.upAudience(),
+            double[] zt = zoneTarget();
+            String zone = ShootingZone.problem(pose.x(), pose.y(), zt[0], zt[1], tracker.upAudience(),
                     ZONE_TOLERANCE_IN, ZONE_TOLERANCE_DEG);
             if (gateService) {
                 telemetry.addLine(String.format(Locale.US, "GATE SERVICE: right stick up/down turns the gate (%.0f deg)",
@@ -1285,8 +1299,10 @@ public class JohnTeleOp extends LinearOpMode {
             log.row(clock.seconds(), shot, pose.x(), pose.y(), Math.toDegrees(pose.heading()),
                     aimPose == null ? null : Math.toDegrees(aimPose.heading()), target[0], target[1], tracker.source(),
                     distance, shooter.flywheel().isOn() ? shooter.flywheel().targetRpm() : 0.0, shooter.flywheel().rpm(),
-                    shooter.flywheel().mode(), shooter.indexer().stepCount(), frame == null ? null : frame.ids(),
-                    tracker.upCellName(), state, stickFwd, stickLeft, stickTurn,
+                    shooter.flywheel().mode(), shooter.indexer().stepCount(), shooter.indexer().degrees(),
+                    shooter.indexer().gateDegrees(), frame == null ? null : frame.ids(),
+                    tracker.upCellName(), tracker.hiveStateName(), Double.isNaN(tracker.upHeight()) ? null : tracker.upHeight(),
+                    tracker.tipsSeen(), state, stickFwd, stickLeft, stickTurn,
                     Double.isNaN(headingHold) ? null : Math.toDegrees(headingHold), shooter.flywheel().voltage(),
                     cam[0], cam[1], cam[2], intake.status(), intake.velocityA(), intake.velocityB(), buttonsHeld(),
                     pods[0], pods[1], pods[2], pods[3], pods[4], pods[5],
@@ -1351,11 +1367,12 @@ public class JohnTeleOp extends LinearOpMode {
     // =========================================================================
 
     /**
-     * If nobody knows which CELL is up (no camera confirmation in UP_CELL_TRUST_S, nor the
+     * If nobody knows which CELL is up (no camera confirmation in UP_CELL_TRUST_S and UP_CELL_TRUST_IN, nor the
      * autonomous' at the start), target the closest CELL of our HIVE. Returns what it did, or null.
      */
     private String pickCellIfUnknown(boolean upFromAuto, double seconds) {
-        boolean known = tracker.msSinceConfirmed() <= UP_CELL_TRUST_S * 1000.0
+        boolean known = (tracker.msSinceConfirmed() <= UP_CELL_TRUST_S * 1000.0
+                && tracker.inchesSinceConfirmed(follower.pose()) <= UP_CELL_TRUST_IN)
                 || (upFromAuto && seconds <= UP_CELL_TRUST_S);
         if (known) {
             return null;
@@ -1368,10 +1385,20 @@ public class JohnTeleOp extends LinearOpMode {
         return "up CELL not known recently: the closest, the " + tracker.upCellName() + " CELL";
     }
 
+    /**
+     * Where the shooting zone is measured from: the up CELL's NOMINAL place (HiveTags), the same as the
+     * shot distance the speed table is fitted on (ShootingZone.shotDistance). Not the camera's CELL
+     * (tracker.target()), which only aims: it scattered 11-15 in (p10-p90, r3627), so a spot planned
+     * at 48 in read 44.5 once the camera took over, and the volley stopped "too close" (2026-12-09).
+     */
+    private double[] zoneTarget() {
+        return new double[]{HiveTags.cellX(tracker.upAudience(), true), HiveTags.hiveY(red)};
+    }
+
     /** Aim and shoot from here if in the shooting zone, else drive into it first. */
     private String requestShot() {
         Pose here = follower.pose();
-        double[] t = tracker.target();
+        double[] t = zoneTarget();
         String problem = ShootingZone.problem(here.x(), here.y(), t[0], t[1], tracker.upAudience(),
                 ZONE_TOLERANCE_IN, ZONE_TOLERANCE_DEG);
         if (problem == null) {
@@ -1492,7 +1519,7 @@ public class JohnTeleOp extends LinearOpMode {
                 // switch of the up CELL or a push can leave it mid-volley (2026-12-06 r3593, 724 s: the up
                 // CELL switched during a pause, and the rest of the volley went at the other CELL from 69 in,
                 // past the zone's 64 in). Then stop: A again re-plans (drive into range, aim).
-                double[] t = tracker.target();
+                double[] t = zoneTarget();
                 String zone = ShootingZone.problem(pose.x(), pose.y(), t[0], t[1], tracker.upAudience(),
                         ZONE_TOLERANCE_IN, ZONE_TOLERANCE_DEG);
                 if (zone != null && shooter.firing()) {

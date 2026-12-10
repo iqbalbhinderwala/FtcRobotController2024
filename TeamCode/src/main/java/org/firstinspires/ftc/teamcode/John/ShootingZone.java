@@ -63,6 +63,24 @@ public class ShootingZone {
     public static double HIVE_CLEARANCE_IN = 4.0;
     /** squareRoute(): no leg shorter than this next to an entry / exit point (see dropShortLegs()). */
     public static double MIN_LEG_IN = 6.0;
+    /**
+     * The 4 FLOWERs on the perimeter walls (G304), one per wall, centered 24" from the wall's middle
+     * (on a tile seam; red frame: the far wall at Y -24 = the B6 / C6 seam, the red wall at X 24, the
+     * audience wall at Y 24, the blue wall at X -24; the set is the same in the blue frame). From the
+     * field drawing (about 9 px per inch): about 7" along the wall, sticking out up to about 5" from
+     * it; measure on a real field. Every route keeps the robot's center FLOWER_DEPTH_IN + half its
+     * longest side + FLOWER_CLEARANCE_IN from the wall while beside one (2026-12-09: Plan B from C6
+     * caught the far-wall FLOWER, then got around it on a PathWatcher retry). A route that ENDS
+     * beside a FLOWER (a chosen shooting spot) is left alone.
+     */
+    public static boolean AVOID_FLOWERS = true;
+    /** nearestSpot() with ownHalfOnly: the robot's edge at least this far from the middle line. */
+    public static double OWN_HALF_MARGIN_IN = 1.0;
+    public static double FLOWER_HALF_WIDTH_IN = 3.5;
+    public static double FLOWER_DEPTH_IN = 5.0;
+    public static double FLOWER_CLEARANCE_IN = 2.0;
+    /** {wall axis (0: a wall at X = +-WALL, 1: at Y = +-WALL), its side (-1 / +1), the center along it}. */
+    private static final double[][] FLOWERS = {{0, -1, -24}, {1, -1, 24}, {0, 1, 24}, {1, 1, -24}};
 
     private static final double FIELD_HALF = FieldGeometry.WALL;
 
@@ -150,7 +168,7 @@ public class ShootingZone {
                 double x = cellX + r * Math.cos(a);
                 double y = cellY + r * Math.sin(a);
                 double heading = shootingHeading(x, y, cellX, cellY);
-                if ((ownHalfOnly && (red ? y > 0 : y < 0)) || !onField(x, y, heading)
+                if ((ownHalfOnly && !onOwnHalf(y, heading, red)) || !onField(x, y, heading) || onFlower(x, y, heading)
                         || (allowed != null && !allowed.test(x, y))) {
                     continue;
                 }
@@ -162,6 +180,47 @@ public class ShootingZone {
             }
         }
         return best;
+    }
+
+    /**
+     * The whole robot (turned to {@code heading}) on our own half, OWN_HALF_MARGIN_IN from the middle
+     * line (red: Y <= 0, blue: Y >= 0). Was the center only: 2026-12-09 (r3636) volley 2 from
+     * (59.4, 0.3), half the robot over the line in the AUTO (G402).
+     */
+    public static boolean onOwnHalf(double y, double heading, boolean red) {
+        double c = Math.abs(Math.cos(heading));
+        double s = Math.abs(Math.sin(heading));
+        double halfY = RobotGeometry.LENGTH_IN / 2.0 * s + RobotGeometry.WIDTH_IN / 2.0 * c;
+        return red ? y + halfY <= -OWN_HALF_MARGIN_IN : y - halfY >= OWN_HALF_MARGIN_IN;
+    }
+
+    /**
+     * True when the robot at (x, y) with this heading would touch a FLOWER (FLOWER_*, with
+     * FLOWER_CLEARANCE_IN): no shooting spot there (2026-12-09: TeleOp A picked spots on the B6 / C6
+     * seam, against the far-wall FLOWER).
+     */
+    public static boolean onFlower(double x, double y, double heading) {
+        if (!AVOID_FLOWERS) {
+            return false;
+        }
+        double c = Math.abs(Math.cos(heading));
+        double s = Math.abs(Math.sin(heading));
+        double halfX = RobotGeometry.LENGTH_IN / 2.0 * c + RobotGeometry.WIDTH_IN / 2.0 * s + FLOWER_CLEARANCE_IN;
+        double halfY = RobotGeometry.LENGTH_IN / 2.0 * s + RobotGeometry.WIDTH_IN / 2.0 * c + FLOWER_CLEARANCE_IN;
+        for (double[] f : FLOWERS) {
+            int n = (int) f[0];
+            double side = f[1];
+            // The FLOWER's box: from the wall FLOWER_DEPTH_IN in, FLOWER_HALF_WIDTH_IN each way along it
+            double nIn = side * (FIELD_HALF - FLOWER_DEPTH_IN), nWall = side * FIELD_HALF;
+            double nLo = Math.min(nIn, nWall), nHi = Math.max(nIn, nWall);
+            double aLo = f[2] - FLOWER_HALF_WIDTH_IN, aHi = f[2] + FLOWER_HALF_WIDTH_IN;
+            double rn = n == 0 ? x : y, ra = n == 0 ? y : x;
+            double hn = n == 0 ? halfX : halfY, ha = n == 0 ? halfY : halfX;
+            if (rn + hn > nLo && rn - hn < nHi && ra + ha > aLo && ra - ha < aHi) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /** True when the robot at (x, y) with this heading is inside the walls (with WALL_MARGIN_IN). */
@@ -188,17 +247,104 @@ public class ShootingZone {
         double[] a = {from.x(), from.y()};
         double[] b = {to.x(), to.y()};
         if (inside(a, hx, hy) || !hits(a, b, hx, hy)) {
-            return Arrays.asList(a, b);
+            return aroundFlowers(Arrays.asList(a, b));
         }
         double cx = hx + 1.0;
         double cy = hy + 1.0;
         double ours = red ? -cy : cy;
         List<double[]> own = shortestVia(a, b, new double[][]{{cx, ours}, {-cx, ours}}, hx, hy);
         if (own != null) {
-            return own;
+            return aroundFlowers(own);
         }
         List<double[]> any = shortestVia(a, b, new double[][]{{cx, cy}, {cx, -cy}, {-cx, cy}, {-cx, -cy}}, hx, hy);
-        return any != null ? any : new ArrayList<>(Arrays.asList(a, b));
+        return aroundFlowers(any != null ? any : new ArrayList<>(Arrays.asList(a, b)));
+    }
+
+    /**
+     * The route with a detour around each FLOWER a leg would sweep (see FLOWER_*): out from the wall to
+     * the safe line, along it past the FLOWER, then on. Detour points carry the rest of the leg's
+     * point (squareRoute()'s square flag). Without AVOID_FLOWERS, or if the detour would still hit, the
+     * leg stays as it was.
+     */
+    public static List<double[]> aroundFlowers(List<double[]> route) {
+        if (!AVOID_FLOWERS || route.size() < 2) {
+            return route;
+        }
+        double g = Math.max(RobotGeometry.LENGTH_IN, RobotGeometry.WIDTH_IN) / 2.0 + FLOWER_CLEARANCE_IN;
+        List<double[]> out = new ArrayList<>();
+        out.add(route.get(0));
+        for (int i = 0; i < route.size() - 1; i++) {
+            double[] p = out.get(out.size() - 1), q = route.get(i + 1);
+            for (double[] f : FLOWERS) {
+                int n = (int) f[0], al = 1 - n;
+                double s = f[1];
+                // The FLOWER grown by g (the robot's center must stay out of it), as an X / Y box
+                double safe = s * (FIELD_HALF - FLOWER_DEPTH_IN - g);
+                double lo = f[2] - FLOWER_HALF_WIDTH_IN - g, hi = f[2] + FLOWER_HALF_WIDTH_IN + g;
+                double nLo = Math.min(safe, s * (FIELD_HALF + 10.0)), nHi = Math.max(safe, s * (FIELD_HALF + 10.0));
+                double[] box = n == 0 ? new double[]{nLo, nHi, lo, hi} : new double[]{lo, hi, nLo, nHi};
+                if (insideBox(q, box) || !hitsBox(p, q, box)) {
+                    continue;
+                }
+                double off = safe - s * 0.5;   // just inside the safe line
+                List<double[]> via = new ArrayList<>();
+                double pa = p[al], qa = q[al];
+                if (pa > lo && pa < hi) {
+                    via.add(point(n, s * p[n] > s * off ? off : p[n], pa, q));   // straight out from the wall
+                } else {
+                    via.add(point(n, off, pa <= lo ? lo : hi, q));
+                }
+                if (!(qa > lo && qa < hi)) {
+                    double[] w = point(n, off, qa <= lo ? lo : hi, q);
+                    if (length(w, via.get(via.size() - 1)) > 0.5) {
+                        via.add(w);
+                    }
+                }
+                // No leg of a few inches (see dropShortLegs()): skip the corner past the FLOWER if it is
+                // that close to the step out and the way on from there is clear anyway
+                if (via.size() == 2 && length(via.get(0), via.get(1)) < MIN_LEG_IN && !hitsBox(via.get(0), q, box)) {
+                    via.remove(1);
+                }
+                List<double[]> legs = new ArrayList<>();
+                legs.add(p);
+                legs.addAll(via);
+                legs.add(q);
+                boolean clear = true;
+                for (int k = 0; k < legs.size() - 1 && clear; k++) {
+                    // starting beside the FLOWER, the first leg is the step straight out from it
+                    clear = (k == 0 && insideBox(p, box)) || !hitsBox(legs.get(k), legs.get(k + 1), box);
+                }
+                if (clear) {
+                    for (double[] w : via) {
+                        if (length(w, out.get(out.size() - 1)) > 0.5) {
+                            out.add(w);
+                        }
+                    }
+                }
+                break;   // the FLOWERs are far apart: one per leg
+            }
+            out.add(q);
+        }
+        return out;
+    }
+
+    /** A detour point: {@code normal} across the wall, {@code along} it; the rest copied from {@code like}. */
+    private static double[] point(int n, double normal, double along, double[] like) {
+        double[] w = like.clone();
+        w[n] = normal;
+        w[1 - n] = along;
+        return w;
+    }
+
+    /** box = {xMin, xMax, yMin, yMax}. */
+    private static boolean insideBox(double[] p, double[] box) {
+        return p[0] > box[0] && p[0] < box[1] && p[1] > box[2] && p[1] < box[3];
+    }
+
+    private static boolean hitsBox(double[] p, double[] q, double[] box) {
+        double cx = (box[0] + box[1]) / 2.0, cy = (box[2] + box[3]) / 2.0;
+        return clip(new double[]{p[0] - cx, p[1] - cy}, new double[]{q[0] - cx, q[1] - cy},
+                (box[1] - box[0]) / 2.0, (box[3] - box[2]) / 2.0) != null;
     }
 
     /**
@@ -287,7 +433,7 @@ public class ShootingZone {
         for (double[] q : out) {
             result.add(new double[]{q[0], q[1], q[2]});
         }
-        return result;
+        return aroundFlowers(result);
     }
 
     /**
