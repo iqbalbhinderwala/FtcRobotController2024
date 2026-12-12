@@ -1,6 +1,7 @@
 package org.firstinspires.ftc.teamcode.John.Hardware;
 
 import org.firstinspires.ftc.teamcode.John.Util.HubReads;
+import org.firstinspires.ftc.teamcode.John.Util.StopWrites;
 import com.acmerobotics.dashboard.config.Config;
 import com.qualcomm.robotcore.hardware.DcMotor;
 import com.qualcomm.robotcore.hardware.DcMotorEx;
@@ -187,6 +188,8 @@ public class Indexer {
     private static int sessionLastRaw = Integer.MIN_VALUE;
     private static int sessionOffset;
     private static long sessionLastAtMs;
+    /** The last OpMode's stop() ran on an interrupted thread (STOP): its writes needed StopWrites. */
+    private static boolean sessionStopInterrupted;
     private String startNote;
     private boolean started;
     private boolean zeroAtStart;
@@ -226,8 +229,9 @@ public class Indexer {
         }
         startNote = String.format(Locale.US, "gate INIT: hub count %d%s; %s", initRaw,
                 sessionLastRaw == Integer.MIN_VALUE ? ""
-                        : String.format(Locale.US, ", the last OpMode left %d %.1f s earlier", sessionLastRaw,
-                        (System.currentTimeMillis() - sessionLastAtMs) / 1000.0),
+                        : String.format(Locale.US, ", the last OpMode left %d %.1f s earlier (its stop %s)", sessionLastRaw,
+                        (System.currentTimeMillis() - sessionLastAtMs) / 1000.0,
+                        sessionStopInterrupted ? "ran interrupted, writes sent anyway" : "was not interrupted"),
                 decision);
         // To be zeroed at START: hold where it is (the count is not trusted), never toward a stale 0
         motor.setTargetPosition(zeroAtStart ? initRaw : ticks(CLOSED_DEG) - offsetTicks);
@@ -570,15 +574,19 @@ public class Indexer {
     }
 
     /**
-     * End of the OpMode: out of position control (no hub PID, no target left), no power, braked.
-     * 2026-12-09: the gate swung 40-180 deg open at the next OpMode's INIT, before our code ran; left in
-     * RUN_TO_POSITION with a target, the hub's PID is one suspect.
+     * End of the OpMode: power 0 first (in RUN_TO_POSITION that zeroes the hub's stored target velocity),
+     * then out of position control, no power, braked.
+     * 2026-12-12: these writes were lost at STOP (interrupted thread), so the next INIT replayed the
+     * gate's last power open-loop and swung it 35-60 deg open: see StopWrites.
      */
     public void stop() {
-        motor.setPower(0);
-        motor.setMode(DcMotor.RunMode.RUN_WITHOUT_ENCODER);
-        motor.setPower(0);
-        motor.setZeroPowerBehavior(DcMotor.ZeroPowerBehavior.BRAKE);
+        StopWrites.run(() -> {
+            motor.setPower(0);
+            motor.setMode(DcMotor.RunMode.RUN_WITHOUT_ENCODER);
+            motor.setPower(0);
+            motor.setZeroPowerBehavior(DcMotor.ZeroPowerBehavior.BRAKE);
+        });
+        sessionStopInterrupted = StopWrites.lastWasInterrupted();
         runToPosition = false;
         targetSent = Integer.MIN_VALUE;
         powerSent = 0;

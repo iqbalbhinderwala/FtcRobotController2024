@@ -85,7 +85,8 @@ public class Intake {
     }
 
     public void off() {
-        apply(0.0, 0.0);
+        // Also called at STOP, when the thread is interrupted and hub writes are dropped (StopWrites)
+        org.firstinspires.ftc.teamcode.John.Util.StopWrites.run(() -> apply(0.0, 0.0));
         status = "off";
     }
 

@@ -475,7 +475,8 @@ public class Flywheel {
 
     public void stop() {
         on = false;
-        sendPower(0);
+        // At STOP the thread is interrupted and hub writes are dropped (StopWrites)
+        org.firstinspires.ftc.teamcode.John.Util.StopWrites.run(() -> sendPower(0));
     }
 
     private void setMode(DcMotor.RunMode mode) {
