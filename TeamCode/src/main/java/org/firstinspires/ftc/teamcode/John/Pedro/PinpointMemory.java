@@ -38,6 +38,7 @@ public class PinpointMemory {
     private String after = "";
     private String later;
     private Pose latest;
+    private boolean latestReady;
     private String latestDiff = "";
 
     /** Call before Constants.create(): the Pinpoint as the last OpMode left it. */
@@ -70,6 +71,25 @@ public class PinpointMemory {
                 Math.toDegrees(latest.heading()), latestDiff);
     }
 
+    /**
+     * True when the Pinpoint is READY and its latest read is within inches / degrees of this pose: it
+     * kept tracking since that pose was saved and the robot has not moved (2026-12-12: the TeleOp then
+     * starts from the autonomous pose even when the camera check disagrees; r3767 rejected a right
+     * autonomous pose and started 46 deg off).
+     */
+    public boolean unmovedFrom(Pose pose, double inches, double degrees) {
+        return pose != null && latest != null && latestReady
+                && Math.hypot(latest.x() - pose.x(), latest.y() - pose.y()) <= inches
+                && Math.abs(headingDiffDeg(latest, pose)) <= degrees;
+    }
+
+    /** The latest read vs this pose, for telemetry and the log. */
+    public String distanceTo(Pose pose) {
+        return pose == null || latest == null ? "no read"
+                : String.format(Locale.US, "%.1f in / %.1f deg%s", Math.hypot(latest.x() - pose.x(), latest.y() - pose.y()),
+                headingDiffDeg(latest, pose), latestReady ? "" : " (Pinpoint not READY)");
+    }
+
     /** A good odometry pose (field frame): what the next OpMode compares with. */
     public static void remember(Pose pose) {
         lastGood = pose;
@@ -81,6 +101,7 @@ public class PinpointMemory {
         Pose p = new Pose(pinpoint.getPosX(DistanceUnit.INCH), pinpoint.getPosY(DistanceUnit.INCH),
                 pinpoint.getHeading(AngleUnit.RADIANS));
         latest = p;
+        latestReady = pinpoint.getDeviceStatus() == GoBildaPinpointDriver.DeviceStatus.READY;
         latestDiff = lastGood == null ? " (no earlier OpMode this app session)"
                 : String.format(Locale.US, " (%.1f in / %.1f deg from the last OpMode's end)",
                 Math.hypot(p.x() - lastGood.x(), p.y() - lastGood.y()), headingDiffDeg(p, lastGood));

@@ -405,6 +405,14 @@ public class JohnAuto extends LinearOpMode {
     /** After the GARDEN the intake runs this much longer (the balls move on toward the indexer). */
     public static double INTAKE_AFTER_GARDEN_S = 2.0;
     /**
+     * After the GARDEN intake A keeps running to the look spot and through the look (standing still),
+     * so the balls keep moving to the gate (user, 2026-12-12); it stops when the look ends, before the
+     * drive across the field (a loose ball picked up there would make 5, G407: at most 4 controlled),
+     * and aim 2 turns it on again (FEED_DURING_VOLLEY_2). false: the old rule, off INTAKE_AFTER_GARDEN_S
+     * after the GARDEN.
+     */
+    public static boolean INTAKE_UNTIL_LOOK_DONE = true;
+    /**
      * From the start of aim 2 to the end of volley 2 the GARDEN-side intake (A) runs, standing still,
      * so the balls keep moving into the indexer (late balls caused the indexer jams, e.g. r0179). Off
      * while driving across the field: a loose ball picked up there would make 5 (G407).
@@ -1191,6 +1199,10 @@ public class JohnAuto extends LinearOpMode {
                                     || t >= LOOK_TIMEOUT_MS;
                         })
                         .setEnd(c -> {
+                            if (INTAKE_UNTIL_LOOK_DONE && !intake.status().equals("off")) {
+                                intake.off();   // before the drive across the field (G407)
+                                logEvent("look done: intake off");
+                            }
                             double t = timer.milliseconds();
                             upKnown = tracker.msSinceConfirmed() < Math.min(t, CONFIRM_MAX_AGE_MS);
                             boolean seenAny = tracker.msSinceSeen() < t;
@@ -1278,9 +1290,14 @@ public class JohnAuto extends LinearOpMode {
                 // The intake keeps running through the next stages, so the balls work their way to
                 // the indexer while driving; the next volley (or the park) stops it
                 instant(() -> {
-                    intakeOffAtS = autoSeconds() + INTAKE_AFTER_GARDEN_S;
                     feedFromIntake = FEED_DURING_VOLLEY_2;
-                    logEvent(String.format(Locale.US, "garden done: the intake keeps running %.1f s more", INTAKE_AFTER_GARDEN_S));
+                    if (INTAKE_UNTIL_LOOK_DONE) {
+                        intakeOffAtS = Double.NaN;   // the end of the look (or the park) turns it off
+                        logEvent("garden done: intake A keeps running until the look is done");
+                    } else {
+                        intakeOffAtS = autoSeconds() + INTAKE_AFTER_GARDEN_S;
+                        logEvent(String.format(Locale.US, "garden done: the intake keeps running %.1f s more", INTAKE_AFTER_GARDEN_S));
+                    }
                 }));
     }
 

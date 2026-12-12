@@ -217,6 +217,25 @@ public class JohnTeleOp extends LinearOpMode {
     public static double HEADING_HOLD_KP = 1.5;
     public static double HEADING_HOLD_MAX_TURN = 0.3;
     public static double HEADING_HOLD_SETTLE_DPS = 20.0;
+    /**
+     * While translating with heading hold on, between letting go of the turn stick and the turn settling
+     * (above), brake the rotation: turn = -HEADING_DAMP_KP x rad/s, at most HEADING_HOLD_MAX_TURN. 2026-12-12
+     * (r3778): a 0.1 s turn tap mid-strafe coasted 34 deg more over 1 s (strafing barely damps a spin).
+     * 0 = off.
+     */
+    public static double HEADING_DAMP_KP = 0.25;
+    /**
+     * STRAIGHT HOLD (2026-12-12, r3778): with the stick direction steady, the drift off the commanded field
+     * line (odometry speed across it) is pushed back: STRAIGHT_KP power per in/s, at most STRAIGHT_MAX,
+     * above STRAIGHT_MIN_SPEED_IPS. Off square, field-centric strafes bent 10-17 deg toward the robot's
+     * forward axis (the strafe is weaker than the forward drive). Field-centric only.
+     */
+    public static boolean STRAIGHT_HOLD = true;
+    public static double STRAIGHT_KP = 0.02;
+    public static double STRAIGHT_MAX = 0.25;
+    public static double STRAIGHT_MIN_SPEED_IPS = 6.0;
+    /** The stick direction counts as steady when it turned less than this since the last loop. */
+    public static double STRAIGHT_STEADY_DEG = 5.0;
     /** A stick moved this far cancels an aim / volley. */
     public static double CANCEL_STICK = 0.3;
     /** Gate service (Y held): how long to hold Y, and the most power the right stick gives the gate. */
@@ -248,6 +267,13 @@ public class JohnTeleOp extends LinearOpMode {
     // ---- Start position and re-localizing ----
     /** Start from the autonomous' last pose when it is younger than this (at INIT). */
     public static double AUTO_POSE_MAX_AGE_S = 60.0;
+    /**
+     * The Pinpoint still reads the autonomous end pose within this (READY, it kept tracking): John has
+     * not moved, so the TeleOp starts from that pose whatever the camera check says (2026-12-12, r3767:
+     * the camera check rejected a right pose, the wall finder picked a wrong wall, 46 deg off).
+     */
+    public static double PINPOINT_KEPT_IN = 1.0;
+    public static double PINPOINT_KEPT_DEG = 2.0;
     /** ...and the camera puts John within this of it (else he was moved since). */
     public static double AUTO_CHECK_IN = 6.0;
     /** ...and its heading within this of the vision heading. */
@@ -332,6 +358,12 @@ public class JohnTeleOp extends LinearOpMode {
      * down at about 550 RPM/s), 0.3-1 s of spin-up each. 0 = off.
      */
     public static double SPIN_HOLD_AFTER_CANCEL_S = 3.0;
+    /**
+     * While the gate is open (aimed, firing) both intakes run, so the balls keep moving through the robot
+     * to the gate; afterwards they go back to the bumper toggle (a shot still turns it off). 2026-12-12:
+     * the drivers saw the intakes stop during the volley.
+     */
+    public static boolean INTAKE_WHILE_FIRING = true;
 
     private enum Shot { IDLE, MOVE, AIM, FIRE }
 
@@ -391,7 +423,7 @@ public class JohnTeleOp extends LinearOpMode {
         StringBuilder gateTrace = new StringBuilder();
         java.util.function.Consumer<String> traceGate = step -> {
             hubs.clear();
-            gateTrace.append(String.format(Locale.US, "%s %.0f, ", step, shooter.indexer().readDegreesNow()));
+            gateTrace.append(String.format(Locale.US, "%s %.0f; ", step, shooter.indexer().readDegreesNow()));
         };
         traceGate.accept("shooter");
         foresight = Constants.foresightConfig();
@@ -443,6 +475,7 @@ public class JohnTeleOp extends LinearOpMode {
         WallFinder walls = new WallFinder(START_SAMPLES);
         TagLocalizer autoCheck = new TagLocalizer(START_SAMPLES);
         List<Pose> initVision = new ArrayList<>();   // full poses from the tags alone
+        String startNote = "";   // why the start pose, for the log
 
         // ---- INIT: nothing moves; the camera finds the position along the wall ----
         gamepad1.resetEdgeDetection();
@@ -517,9 +550,20 @@ public class JohnTeleOp extends LinearOpMode {
             // Old and unchecked, but better than the start-wall default when nothing else is known
             boolean nothingElse = wallFound == null && visionStart == null && startFix.count() < MIN_START_SAMPLES;
             boolean autoLastResort = !autoOk && autoPossible && Double.isNaN(autoError) && headingAgrees && nothingElse;
+            boolean pinpointKept = autoPossible && autoFresh
+                    && pinpointMemory.unmovedFrom(autoPose, PINPOINT_KEPT_IN, PINPOINT_KEPT_DEG);
             if (!startOverridden) {
-                startFrom = autoOk || autoLastResort ? Start.AUTO : Start.WALL;
+                startFrom = autoOk || autoLastResort || pinpointKept ? Start.AUTO : Start.WALL;
             }
+            if (pinpointKept && !autoOk) {
+                telemetry.addLine("Start from AUTO: the Pinpoint has not moved since the autonomous ("
+                        + pinpointMemory.distanceTo(autoPose) + "); the camera check is ignored");
+            }
+            startNote = String.format(Locale.US, "auto pose %s: camera %s%s; Pinpoint %s%s", autoPose == null ? "none"
+                            : Drawing.format(autoPose), Double.isNaN(autoError) ? "cannot check"
+                            : String.format(Locale.US, "%.1f in", autoError),
+                    Double.isNaN(autoHeadingError) ? "" : String.format(Locale.US, " / %.0f deg", autoHeadingError),
+                    pinpointMemory.distanceTo(autoPose), pinpointKept ? " (kept: start from it)" : "");
             Pose start = startFrom == Start.AUTO ? autoPose
                     : wallFound != null ? wallFound
                     : visionStart != null ? visionStart
@@ -619,6 +663,10 @@ public class JohnTeleOp extends LinearOpMode {
         ElapsedTime relocalizeTimer = new ElapsedTime();
         boolean holdMode = HOLD_WHEN_RELEASED;
         double headingHold = Double.NaN;   // field heading held while driving (NaN = none yet)
+        double[] fieldVel = {0.0, 0.0};   // odometry speed (field, in/s), filtered, for STRAIGHT HOLD
+        Pose velPose = null;
+        double velT = 0.0;
+        double lastCmdDir = Double.NaN;   // the last loop's commanded field direction (rad)
         boolean intakeOn = false;
         boolean forwardIsB = true;
         // Without odometry
@@ -641,7 +689,7 @@ public class JohnTeleOp extends LinearOpMode {
                                 : wallFound != null ? walls.describe(MIN_START_SAMPLES)
                                 : visionStart != null ? "vision pose from " + initVision.size() + " frames"
                                 : startFix.count() >= MIN_START_SAMPLES ? startFix.count() + " tag readings" : "no tag fix",
-                        startUnknown ? "; START POSE UNKNOWN" : "") + "; " + pinpointMemory.note()
+                        startUnknown ? "; START POSE UNKNOWN" : "") + "; " + startNote + "; " + pinpointMemory.note()
                         + "; gate (deg) after each INIT step: " + gateTrace);
 
         // Warn until the camera has seen a HIVE tag (r3081: an Auto with no tag at all, nothing on screen)
@@ -1078,7 +1126,37 @@ public class JohnTeleOp extends LinearOpMode {
                             Controller.proportional(HEADING_HOLD_KP), powers, headingHold);
                     double turn = Math.max(-HEADING_HOLD_MAX_TURN, Math.min(HEADING_HOLD_MAX_TURN, locked.turn()));
                     powers = new DrivePowers(locked.forward(), locked.strafe(), turn);
+                } else if (HEADING_HOLD && HEADING_DAMP_KP > 0 && !assistHeld && !driveAim && translating
+                        && stickTurn == 0.0) {
+                    // Turn stick let go, the turn not settled yet: brake the rotation (heading hold takes over after)
+                    double turn = -HEADING_DAMP_KP * follower.velocity().omega;
+                    turn = Math.max(-HEADING_HOLD_MAX_TURN, Math.min(HEADING_HOLD_MAX_TURN, turn));
+                    powers = new DrivePowers(powers.forward(), powers.strafe(), turn);
                 }
+                // STRAIGHT HOLD: push back the drift across the commanded field line
+                double cmdDir = Double.NaN;
+                if (translating && !ROBOT_CENTRIC && !assistHeld && !driveAim) {
+                    double h = pose.heading();
+                    double dx = powers.forward() * Math.cos(h) - powers.strafe() * Math.sin(h);   // robot -> field
+                    double dy = powers.forward() * Math.sin(h) + powers.strafe() * Math.cos(h);
+                    double mag = Math.hypot(dx, dy);
+                    if (mag > 1e-6) {
+                        cmdDir = Math.atan2(dy, dx);
+                        boolean steady = !Double.isNaN(lastCmdDir)
+                                && Math.abs(normalize(cmdDir - lastCmdDir)) <= Math.toRadians(STRAIGHT_STEADY_DEG);
+                        double ux = dx / mag, uy = dy / mag;
+                        double along = fieldVel[0] * ux + fieldVel[1] * uy;
+                        double cross = -fieldVel[0] * uy + fieldVel[1] * ux;   // + = drifting to the left of the line
+                        if (STRAIGHT_HOLD && steady && along >= STRAIGHT_MIN_SPEED_IPS && watchdog.ok()) {
+                            double c = Math.max(-STRAIGHT_MAX, Math.min(STRAIGHT_MAX, -STRAIGHT_KP * cross));
+                            double cx = -uy * c, cy = ux * c;   // field push across the line
+                            double cf = cx * Math.cos(h) + cy * Math.sin(h);   // field -> robot
+                            double cs = -cx * Math.sin(h) + cy * Math.cos(h);
+                            powers = new DrivePowers(powers.forward() + cf, powers.strafe() + cs, powers.turn());
+                        }
+                    }
+                }
+                lastCmdDir = cmdDir;
                 if (assistHeld || driveAim) {
                     // Aim assist: the driver drives, the heading locks onto the CELL
                     DrivePowers locked = ManualDrive.headingLock(follower,
@@ -1096,6 +1174,16 @@ public class JohnTeleOp extends LinearOpMode {
             OdometryWatchdog.State state = watchdog.check(follower);
             prof.lap("follower");
             pose = follower.pose();
+            if (pose != null) {   // odometry speed for STRAIGHT HOLD (from the poses: no frame question)
+                double tNow = clock.seconds();
+                if (velPose != null && tNow - velT > 1e-3) {
+                    double k = 0.35;   // low-pass
+                    fieldVel[0] += k * ((pose.x() - velPose.x()) / (tNow - velT) - fieldVel[0]);
+                    fieldVel[1] += k * ((pose.y() - velPose.y()) / (tNow - velT) - fieldVel[1]);
+                }
+                velPose = pose;
+                velT = tNow;
+            }
             if (watchdog.ok() && fallback.fresh()) {
                 fallback.alignTo(pose.heading());   // the IMU carries on from here if the Pinpoint fails
             }
@@ -1186,7 +1274,8 @@ public class JohnTeleOp extends LinearOpMode {
             }
             // Both intakes whenever on (2026-12-09: no longer only the one the robot drives toward).
             // B held reverses (e.g. to clear a ball).
-            double intakePower = gamepad1.b && !gateService ? -Intake.POWER : intakeOn ? Intake.POWER : 0.0;
+            boolean feeding = INTAKE_WHILE_FIRING && !Double.isNaN(shooter.openSeconds());   // gate open: feed it
+            double intakePower = gamepad1.b && !gateService ? -Intake.POWER : intakeOn || feeding ? Intake.POWER : 0.0;
             intake.set(intakePower);
 
             prof.lap("shooter");

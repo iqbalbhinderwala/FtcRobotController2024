@@ -1,50 +1,74 @@
 package org.firstinspires.ftc.teamcode.John.Auto;
 
 import com.acmerobotics.dashboard.FtcDashboard;
-import com.acmerobotics.dashboard.telemetry.MultipleTelemetry;
 import com.acmerobotics.dashboard.telemetry.TelemetryPacket;
 import com.qualcomm.robotcore.eventloop.opmode.Autonomous;
 import com.qualcomm.robotcore.eventloop.opmode.LinearOpMode;
 
+import org.firstinspires.ftc.robotcore.external.Telemetry;
 import org.firstinspires.ftc.teamcode.John.Dashboard.Drawing;
 
+import java.util.Locale;
+
 /**
- * Chooses John's autonomous settings before the match: alliance, start tile and start delay (see
- * AutoSettings for the buttons). Every change is saved to the blackboard right away, so just stop
- * this OpMode when done, then select [John] Auto, which only reads the settings and refuses to run
- * without them. The robot does not move: no drive hardware is used.
+ * Chooses John's autonomous settings before the match: alliance, start tile, start delay and park end
+ * (see AutoSettings for the buttons). Every change is saved to the blackboard right away; [John] Auto
+ * only reads the settings and refuses to run without them. The robot does not move: no drive hardware
+ * is used, and it does not touch the gate ([John] Auto zeroes it at START; see Indexer, GATE ZERO).
  *
- * Listed with the autonomous OpModes, next to [John] Auto. Use it in INIT; START is not needed (the
- * 30 s autonomous timer would just stop it, with the settings already saved).
+ * How to use: INIT, set it with gamepad 1, then START (or STOP): both just end it, the settings are
+ * already saved. Then select [John] Auto. (2026-12-12: START used to run the same screen under the 30 s
+ * autonomous timer, which confused the drivers; now START means "done".)
  *
  * The settings last until the Robot Controller app restarts; after a restart, run this again.
- *
- * It does not touch the gate (2026-12-07): [John] Auto zeroes it at START (preloaded = closed); see
- * Indexer, GATE ZERO.
  */
 @Autonomous(name = "[John] Game Setup", group = "John")
 public class GameSetup extends LinearOpMode {
 
+    private static final String HINT = "#9E9E9E";
+    private static final String RED = "#E53935";
+    private static final String BLUE = "#1E88E5";
+
     @Override
     public void runOpMode() {
         FtcDashboard dashboard = FtcDashboard.getInstance();
-        telemetry = new MultipleTelemetry(telemetry, dashboard.getTelemetry());
+        telemetry.setDisplayFormat(Telemetry.DisplayFormat.HTML);
         AutoSettings settings = new AutoSettings(blackboard);
 
-        while (opModeInInit() || opModeIsActive()) {
+        while (opModeInInit()) {
             settings.update(gamepad1);
             settings.save(blackboard);
-
-            telemetry.addLine("John Game Setup (saved on every change)");
-            settings.addTelemetry(telemetry, true);
-            telemetry.addLine("Gate: close it (vertical down) before the Auto: it is zeroed at START.");
-            telemetry.addLine("When done: stop this OpMode, then select [John] Auto.");
-            telemetry.update();
+            show(settings);
 
             TelemetryPacket packet = new TelemetryPacket(Drawing.drawDefaultField());
             Drawing.drawField(packet.fieldOverlay());
             Drawing.drawRobot(packet.fieldOverlay(), settings.startPose());
             dashboard.sendTelemetryPacket(packet);
         }
+        // START (or STOP): done. The settings were saved on every change; nothing runs.
+    }
+
+    private void show(AutoSettings s) {
+        boolean red = s.alliance() == AutoSettings.Alliance.RED;
+        telemetry.addLine("<big><b>GAME SETUP</b></big>" + hint("  saved on every change"));
+        telemetry.addLine("");
+        telemetry.addLine(row("Alliance", "<font color='" + (red ? RED : BLUE) + "'>" + s.alliance() + "</font>",
+                "B red · X blue"));
+        telemetry.addLine(row("Start tile", s.tile().name(), "dpad left / right"));
+        telemetry.addLine(row("Start delay", String.format(Locale.US, "%.0f s", s.delayS()), "bumpers - / +"));
+        telemetry.addLine(row("Park", s.parkEndName(), "dpad up / down"));
+        telemetry.addLine("");
+        telemetry.addLine("<b>Place the robot:</b> camera side flush on the audience wall, shooter facing the field, "
+                + "gate closed (pointing down).");
+        telemetry.addLine("<b>Done:</b> press START (or STOP), then select [John] Auto.");
+        telemetry.update();
+    }
+
+    private static String row(String name, String value, String keys) {
+        return name + ": <b>" + value + "</b>" + hint("   " + keys);
+    }
+
+    private static String hint(String text) {
+        return "<font color='" + HINT + "'>" + text + "</font>";
     }
 }
