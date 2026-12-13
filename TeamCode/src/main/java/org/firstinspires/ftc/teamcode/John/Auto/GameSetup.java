@@ -16,9 +16,10 @@ import java.util.Locale;
  * only reads the settings and refuses to run without them. The robot does not move: no drive hardware
  * is used, and it does not touch the gate ([John] Auto zeroes it at START; see Indexer, GATE ZERO).
  *
- * How to use: INIT, set it with gamepad 1, then START (or STOP): both just end it, the settings are
- * already saved. Then select [John] Auto. (2026-12-12: START used to run the same screen under the 30 s
- * autonomous timer, which confused the drivers; now START means "done".)
+ * How to use: INIT, set it with gamepad 1, then START: a locked summary of the saved settings stays up
+ * until STOP (or the 30 s autonomous timer). STOP in INIT works too (the settings are already saved).
+ * Then select [John] Auto. (2026-12-12: START used to run the same editable screen under the 30 s timer,
+ * which confused the drivers.)
  *
  * The settings last until the Robot Controller app restarts; after a restart, run this again.
  */
@@ -45,7 +46,24 @@ public class GameSetup extends LinearOpMode {
             Drawing.drawRobot(packet.fieldOverlay(), settings.startPose());
             dashboard.sendTelemetryPacket(packet);
         }
-        // START (or STOP): done. The settings were saved on every change; nothing runs.
+        // START: the settings are saved (on every change); show them, locked, until STOP (or the 30 s timer)
+        while (opModeIsActive()) {
+            summary(settings);
+            sleep(100);
+        }
+    }
+
+    private void summary(AutoSettings s) {
+        boolean red = s.alliance() == AutoSettings.Alliance.RED;
+        telemetry.addLine("<big><b>SAVED</b></big>" + hint("  buttons are locked"));
+        telemetry.addLine("");
+        telemetry.addLine("Alliance: <b><font color='" + (red ? RED : BLUE) + "'>" + s.alliance() + "</font></b>");
+        telemetry.addLine("Start tile: <b>" + s.tile().name() + "</b>");
+        telemetry.addLine(String.format(Locale.US, "Start delay: <b>%.0f s</b>", s.delayS()));
+        telemetry.addLine("Park: <b>" + s.parkEndName() + "</b>");
+        telemetry.addLine("");
+        telemetry.addLine("<b>Next:</b> press STOP, then select [John] Auto. To change: run Game Setup again.");
+        telemetry.update();
     }
 
     private void show(AutoSettings s) {
@@ -60,7 +78,7 @@ public class GameSetup extends LinearOpMode {
         telemetry.addLine("");
         telemetry.addLine("<b>Place the robot:</b> camera side flush on the audience wall, shooter facing the field, "
                 + "gate closed (pointing down).");
-        telemetry.addLine("<b>Done:</b> press START (or STOP), then select [John] Auto.");
+        telemetry.addLine("<b>Done:</b> press START to see the summary, then STOP and select [John] Auto.");
         telemetry.update();
     }
 
