@@ -39,6 +39,7 @@ import org.firstinspires.ftc.teamcode.John.Pedro.PathWatcher;
 import org.firstinspires.ftc.teamcode.John.RobotGeometry;
 import org.firstinspires.ftc.teamcode.John.ShootingZone;
 import org.firstinspires.ftc.teamcode.John.Util.CsvLog;
+import org.firstinspires.ftc.teamcode.John.Util.VisionLog;
 import org.firstinspires.ftc.teamcode.John.Util.HubReads;
 import org.firstinspires.ftc.teamcode.John.Util.LoopProfiler;
 import org.firstinspires.ftc.teamcode.John.Vision.CellTracker;
@@ -639,6 +640,7 @@ public class JohnAuto extends LinearOpMode {
         }
 
         log = new CsvLog(planB() ? "john_auto_planb" : "john_auto", LOG_HEADER);
+        VisionLog vlog = new VisionLog("auto");   // the camera's raw input, for replays
         LoopProfiler prof = new LoopProfiler("auto", "reads", "misc", "follower", "watchdog", "camera", "routine",
                 "shooter", "telemetry", "dashboard", "log");
         clock.reset();
@@ -741,7 +743,8 @@ public class JohnAuto extends LinearOpMode {
                 cameraSawTags = true;
                 logEvent("camera: first HIVE tag seen");
             }
-            tracker.update(frame, follower);
+            boolean used = tracker.update(frame, follower);
+            vlog.frame(autoSeconds(), frame, follower.pose(), follower.velocity(), tracker.still(), used, false, false, step);
             if (tracker.event() != null) {
                 logEvent(tracker.event());
             }
@@ -810,6 +813,7 @@ public class JohnAuto extends LinearOpMode {
         intake.off();
         camera.stop();
         log.close();
+        vlog.close();
         watchdog.close();
     }
 

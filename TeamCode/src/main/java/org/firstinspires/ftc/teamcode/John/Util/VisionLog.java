@@ -1,0 +1,70 @@
+package org.firstinspires.ftc.teamcode.John.Util;
+
+import com.pedropathing.math.Pose;
+import com.pedropathing.math.Velocity;
+
+import org.firstinspires.ftc.teamcode.John.Vision.HiveCamera;
+
+/**
+ * The camera's raw input and the vision correction's decisions, one CSV per run
+ * (r<run>_john_vision_<phase>_<time>.csv), so a replay can show exactly what the robot thought and try
+ * other ways of filtering the vision pose (2026-12-15).
+ *
+ * kind = tag: one row per tag of every new camera frame (frame = its number in this run; age_ms its
+ *   latency; fwd_in / left_in / up_in the tag's position from the robot center, robot frame, as
+ *   TagLocalizer gets it), with the robot's pose and speed at that loop, still (CellTracker.still()),
+ *   used (the tracker took the frame: taken standing still) and the correction's switches.
+ * kind = none: a new frame with no HIVE tag (only its number, age and the robot's state).
+ * kind = corr: every time the vision correction ran (JohnTeleOp): the window it used (win_n samples,
+ *   their median win_x / win_y; win_h_n headings within the reject angle and their median offset
+ *   win_dh_deg from the robot's heading), err_in its distance from the pose, the step applied
+ *   (step_x / step_y / step_h_deg, 0 when none) and result: applied / small (under 0.02 in and no
+ *   heading step) / rejected (err over CORRECT_REJECT_IN).
+ */
+public final class VisionLog {
+
+    public static final String HEADER = "t_s,kind,frame,age_ms,id,fwd_in,left_in,up_in,x,y,h_deg,vx,vy,w_dps,"
+            + "still,used,auto_correct,relocalizing,shot,win_n,win_x,win_y,win_h_n,win_dh_deg,err_in,"
+            + "step_x,step_y,step_h_deg,result";
+
+    private final CsvLog log;
+    private int frames;
+
+    public VisionLog(String phase) {
+        log = new CsvLog("john_vision_" + phase, HEADER);
+    }
+
+    /** A new camera frame (null: none this loop, nothing written). */
+    public void frame(double t, HiveCamera.Frame f, Pose pose, Velocity v, boolean still, boolean used,
+                      boolean autoCorrect, boolean relocalizing, String shot) {
+        if (f == null) {
+            return;
+        }
+        frames++;
+        Double x = pose == null ? null : pose.x(), y = pose == null ? null : pose.y();
+        Double h = pose == null ? null : Math.toDegrees(pose.heading());
+        Double vx = v == null ? null : v.vx, vy = v == null ? null : v.vy;
+        Double w = v == null ? null : Math.toDegrees(v.omega);
+        if (f.tags.isEmpty()) {
+            log.row(t, "none", frames, f.ageMs, null, null, null, null, x, y, h, vx, vy, w,
+                    still ? 1 : 0, used ? 1 : 0, autoCorrect ? 1 : 0, relocalizing ? 1 : 0, shot);
+            return;
+        }
+        for (HiveCamera.Tag tag : f.tags) {
+            log.row(t, "tag", frames, f.ageMs, tag.id, tag.forward, tag.left, tag.up, x, y, h, vx, vy, w,
+                    still ? 1 : 0, used ? 1 : 0, autoCorrect ? 1 : 0, relocalizing ? 1 : 0, shot);
+        }
+    }
+
+    /** One run of the vision correction (see the class comment). */
+    public void correction(double t, Pose now, int n, double winX, double winY, int headings, double dhDeg,
+                           double errIn, double stepX, double stepY, double stepHDeg, String result) {
+        log.row(t, "corr", null, null, null, null, null, null, now.x(), now.y(), Math.toDegrees(now.heading()),
+                null, null, null, null, null, 1, 0, null, n, winX, winY, headings,
+                Double.isNaN(dhDeg) ? null : dhDeg, errIn, stepX, stepY, stepHDeg, result);
+    }
+
+    public void close() {
+        log.close();
+    }
+}

@@ -36,6 +36,7 @@ import org.firstinspires.ftc.teamcode.John.Pedro.PathWatcher;
 import org.firstinspires.ftc.teamcode.John.RobotGeometry;
 import org.firstinspires.ftc.teamcode.John.ShootingZone;
 import org.firstinspires.ftc.teamcode.John.Util.CsvLog;
+import org.firstinspires.ftc.teamcode.John.Util.VisionLog;
 import org.firstinspires.ftc.teamcode.John.Util.HubReads;
 import org.firstinspires.ftc.teamcode.John.Util.LoopProfiler;
 import org.firstinspires.ftc.teamcode.John.Vision.CellTracker;
@@ -645,6 +646,7 @@ public class JohnTeleOp extends LinearOpMode {
         aimer = new Aimer(follower, tracker, camera.available());
         gamepad1.resetEdgeDetection();
         ElapsedTime clock = new ElapsedTime();
+        VisionLog vlog = new VisionLog("teleop");   // camera input + the vision correction's decisions
         boolean shotLatched = false;      // A must be let go before the next shot
         boolean upFromAuto = startFrom == Start.AUTO && autoUpAudience != null;
         TagLocalizer relocalizer = new TagLocalizer(100);
@@ -823,6 +825,8 @@ public class JohnTeleOp extends LinearOpMode {
                             lastAim == null ? 0.0 : lastAim.robotY, fallback.heading()),
                             imuStill && Math.abs(stickFwd) + Math.abs(stickLeft) < 0.05)
                     : tracker.update(frame, follower);
+            vlog.frame(clock.seconds(), frame, pose, follower.velocity(), tracker.still(), usable, autoCorrect,
+                    relocalizing, shot.name());
             if (usable && relocalizing && !lost) {
                 relocalizer.add(frame, pose.heading());
                 relocalizeWalls.add(frame);
@@ -1064,7 +1068,10 @@ public class JohnTeleOp extends LinearOpMode {
                 double ex = median(xs) - now.x();
                 double ey = median(ys) - now.y();
                 double off = Math.hypot(ex, ey);
+                double hsDeg = hs.isEmpty() ? Double.NaN : Math.toDegrees(median(hs));
                 if (off > CORRECT_REJECT_IN) {
+                    vlog.correction(clock.seconds(), now, correctWindow.size(), median(xs), median(ys), hs.size(), hsDeg,
+                            off, 0.0, 0.0, 0.0, "rejected");
                     if (clock.milliseconds() - lastRejectLogMs > 5000) {
                         lastRejectLogMs = clock.milliseconds();
                         event = String.format(Locale.US, "vision disagrees by %.0f in: not corrected (Start: odometry only)", off);
@@ -1081,7 +1088,10 @@ public class JohnTeleOp extends LinearOpMode {
                             sh = Math.max(-maxStep, Math.min(maxStep, HEADING_GAIN * dh));
                         }
                     }
-                    if (Math.hypot(sx, sy) > 0.02 || sh != 0.0) {
+                    boolean apply = Math.hypot(sx, sy) > 0.02 || sh != 0.0;
+                    vlog.correction(clock.seconds(), now, correctWindow.size(), median(xs), median(ys), hs.size(), hsDeg,
+                            off, apply ? sx : 0.0, apply ? sy : 0.0, apply ? Math.toDegrees(sh) : 0.0, apply ? "applied" : "small");
+                    if (apply) {
                         follower.setPose(new Pose(now.x() + sx, now.y() + sy, normalize(now.heading() + sh)));
                         watchdog.poseSet();
                         follower.manual(DrivePowers.zero());   // re-hold at the corrected pose
@@ -1404,6 +1414,7 @@ public class JohnTeleOp extends LinearOpMode {
         intake.off();
         camera.stop();
         log.close();
+        vlog.close();
         watchdog.close();
     }
 
