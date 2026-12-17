@@ -685,10 +685,13 @@ public class JohnTeleOp extends LinearOpMode {
         // loss, John was elsewhere and field-centric was wrong): warn until a Back re-position
         boolean startUnknown = startFrom == Start.WALL && walls.found(MIN_START_SAMPLES) == null
                 && initVision.size() < MIN_START_SAMPLES && startFix.count() < MIN_START_SAMPLES;
+        // The START rows: one value per header column (47; path_err_in and head_err_deg before the event).
+        // battery_v: the rest voltage from INIT (the flywheel's own reading is still its 12.0 default here)
+        Double startVolts = Double.isNaN(restVolts) ? null : restVolts;
         log.row(0.0, shot, start.x(), start.y(), Math.toDegrees(start.heading()), null, null, null, null, null, null,
                 null, null, null, null, tracker.upCellName(), null, null, null, watchdog.state(), null, null, null, null,
-                shooter.flywheel().voltage(), null, null, null, intake.status(), null, null, null,
-                null, null, null, null, null, null, null, null, null, null, null, null,
+                startVolts, null, null, null, intake.status(), null, null, null,
+                null, null, null, null, null, null, null, null, null, null, null, null, null, null,
                 String.format(Locale.US, "start %s at %s (%s)%s", red ? "red" : "blue", Drawing.format(start),
                         startFrom == Start.AUTO ? "from the autonomous"
                                 : wallFound != null ? walls.describe(MIN_START_SAMPLES)
@@ -702,8 +705,8 @@ public class JohnTeleOp extends LinearOpMode {
         if (!cameraSawTags) {
             log.row(0.0, shot, start.x(), start.y(), Math.toDegrees(start.heading()), null, null, null, null, null, null,
                     null, null, null, null, tracker.upCellName(), null, null, null, watchdog.state(), null, null, null, null,
-                    shooter.flywheel().voltage(), null, null, null, intake.status(), null, null, null,
-                    null, null, null, null, null, null, null, null, null, null, null, null,
+                    startVolts, null, null, null, intake.status(), null, null, null,
+                    null, null, null, null, null, null, null, null, null, null, null, null, null, null,
                     String.format(Locale.US, "WARNING at START: the camera has seen no HIVE tag yet (%.1f s of INIT, "
                             + "%d frames)", initTimer.seconds(), initFrames));
         }
