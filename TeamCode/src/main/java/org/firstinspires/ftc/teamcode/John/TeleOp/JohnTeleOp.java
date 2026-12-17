@@ -35,6 +35,7 @@ import org.firstinspires.ftc.teamcode.John.Pedro.PinpointMemory;
 import org.firstinspires.ftc.teamcode.John.Pedro.PathWatcher;
 import org.firstinspires.ftc.teamcode.John.RobotGeometry;
 import org.firstinspires.ftc.teamcode.John.ShootingZone;
+import org.firstinspires.ftc.teamcode.John.Util.Battery;
 import org.firstinspires.ftc.teamcode.John.Util.CsvLog;
 import org.firstinspires.ftc.teamcode.John.Util.VisionLog;
 import org.firstinspires.ftc.teamcode.John.Util.HubReads;
@@ -484,8 +485,10 @@ public class JohnTeleOp extends LinearOpMode {
         int initFrames = 0;
         int initFramesWithTags = 0;
         double nextGateTraceS = 0.25;
+        double restVolts = Double.NaN;   // battery at rest, the last INIT reading (logged at START)
         while (opModeInInit()) {
             hubs.clear();
+            restVolts = Battery.read(hardwareMap);
             if (initTimer.seconds() >= nextGateTraceS && nextGateTraceS <= 8.0) {
                 traceGate.accept(String.format(Locale.US, "INIT %.2f s", initTimer.seconds()));
                 nextGateTraceS *= 2;
@@ -691,7 +694,7 @@ public class JohnTeleOp extends LinearOpMode {
                                 : wallFound != null ? walls.describe(MIN_START_SAMPLES)
                                 : visionStart != null ? "vision pose from " + initVision.size() + " frames"
                                 : startFix.count() >= MIN_START_SAMPLES ? startFix.count() + " tag readings" : "no tag fix",
-                        startUnknown ? "; START POSE UNKNOWN" : "") + "; " + startNote + "; " + pinpointMemory.note()
+                        startUnknown ? "; START POSE UNKNOWN" : "") + "; " + startNote + "; " + Battery.note(restVolts) + "; " + pinpointMemory.note()
                         + "; gate (deg) after each INIT step: " + gateTrace);
 
         // Warn until the camera has seen a HIVE tag (r3081: an Auto with no tag at all, nothing on screen)

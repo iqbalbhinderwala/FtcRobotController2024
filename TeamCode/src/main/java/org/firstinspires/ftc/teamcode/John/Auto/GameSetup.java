@@ -7,6 +7,7 @@ import com.qualcomm.robotcore.eventloop.opmode.LinearOpMode;
 
 import org.firstinspires.ftc.robotcore.external.Telemetry;
 import org.firstinspires.ftc.teamcode.John.Dashboard.Drawing;
+import org.firstinspires.ftc.teamcode.John.Util.Battery;
 
 import java.util.Locale;
 
@@ -22,6 +23,10 @@ import java.util.Locale;
  * which confused the drivers.)
  *
  * The settings last until the Robot Controller app restarts; after a restart, run this again.
+ *
+ * Battery check (2026-12-17): the voltage at rest is shown on top, with a BIG warning when it is under
+ * Battery.LOW_V / CHANGE_V (Interleague P2 ran on a weak battery and sagged to 6.4 V). Read only: the
+ * hubs' voltage sensors, nothing moves.
  */
 @Autonomous(name = "[John] Game Setup", group = "John")
 public class GameSetup extends LinearOpMode {
@@ -39,7 +44,7 @@ public class GameSetup extends LinearOpMode {
         while (opModeInInit()) {
             settings.update(gamepad1);
             settings.save(blackboard);
-            show(settings);
+            show(settings, Battery.read(hardwareMap));
 
             TelemetryPacket packet = new TelemetryPacket(Drawing.drawDefaultField());
             Drawing.drawField(packet.fieldOverlay());
@@ -48,13 +53,15 @@ public class GameSetup extends LinearOpMode {
         }
         // START: the settings are saved (on every change); show them, locked, until STOP (or the 30 s timer)
         while (opModeIsActive()) {
-            summary(settings);
+            summary(settings, Battery.read(hardwareMap));
             sleep(100);
         }
     }
 
-    private void summary(AutoSettings s) {
+    private void summary(AutoSettings s, double volts) {
         boolean red = s.alliance() == AutoSettings.Alliance.RED;
+        telemetry.addLine(Battery.html(volts));
+        telemetry.addLine("");
         telemetry.addLine("<big><b>SAVED</b></big>" + hint("  buttons are locked"));
         telemetry.addLine("");
         telemetry.addLine("Alliance: <b><font color='" + (red ? RED : BLUE) + "'>" + s.alliance() + "</font></b>");
@@ -66,8 +73,10 @@ public class GameSetup extends LinearOpMode {
         telemetry.update();
     }
 
-    private void show(AutoSettings s) {
+    private void show(AutoSettings s, double volts) {
         boolean red = s.alliance() == AutoSettings.Alliance.RED;
+        telemetry.addLine(Battery.html(volts));
+        telemetry.addLine("");
         telemetry.addLine("<big><b>GAME SETUP</b></big>" + hint("  saved on every change"));
         telemetry.addLine("");
         telemetry.addLine(row("Alliance", "<font color='" + (red ? RED : BLUE) + "'>" + s.alliance() + "</font>",

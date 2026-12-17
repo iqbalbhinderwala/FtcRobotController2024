@@ -38,6 +38,7 @@ import org.firstinspires.ftc.teamcode.John.Pedro.PinpointMemory;
 import org.firstinspires.ftc.teamcode.John.Pedro.PathWatcher;
 import org.firstinspires.ftc.teamcode.John.RobotGeometry;
 import org.firstinspires.ftc.teamcode.John.ShootingZone;
+import org.firstinspires.ftc.teamcode.John.Util.Battery;
 import org.firstinspires.ftc.teamcode.John.Util.CsvLog;
 import org.firstinspires.ftc.teamcode.John.Util.VisionLog;
 import org.firstinspires.ftc.teamcode.John.Util.HubReads;
@@ -561,8 +562,13 @@ public class JohnAuto extends LinearOpMode {
         ElapsedTime initTimer = new ElapsedTime();
         int initFrames = 0;
         int initFramesWithTags = 0;
+        double restVolts = Double.NaN;   // battery at rest, the last INIT reading (logged at START)
         while (opModeInInit()) {
             hubs.clear();
+            restVolts = Battery.read(hardwareMap);
+            if (Battery.level(restVolts) != Battery.Level.OK) {
+                telemetry.addLine(Battery.text(restVolts));
+            }
             pinpointMemory.initLoop(initTimer.seconds());
             telemetry.addLine(pinpointMemory.telemetryLine());
             Pose wall = wallStart(settings);
@@ -668,6 +674,7 @@ public class JohnAuto extends LinearOpMode {
                 prongAtStart, Math.abs(prongAtStart) > START_PRONG_REZERO_DEG ? " (far off: the gate was moved, "
                         + "or the count was wrong)" : ""));
         logEvent("variant: " + VARIANT);
+        logEvent(Battery.note(restVolts) + " (last INIT reading, before the flywheel)");
         logEvent(pinpointMemory.note());
         if (planB()) {
             logEvent("PLAN B: wait at the far wall for the HIVE, shoot, park");
