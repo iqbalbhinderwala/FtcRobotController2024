@@ -150,6 +150,13 @@ public class HiveCamera {
         return last;
     }
 
+    /** Switch to another Limelight pipeline (the Vision Survey's exposure section). */
+    public void pipeline(int index) {
+        if (limelight != null) {
+            limelight.pipelineSwitch(index);
+        }
+    }
+
     public void stop() {
         if (limelight != null) {
             limelight.stop();
