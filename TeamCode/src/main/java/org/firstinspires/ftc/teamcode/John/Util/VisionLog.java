@@ -5,6 +5,8 @@ import com.pedropathing.math.Velocity;
 
 import org.firstinspires.ftc.teamcode.John.Vision.HiveCamera;
 
+import java.util.Locale;
+
 /**
  * The camera's raw input and the vision correction's decisions, one CSV per run
  * (r<run>_john_vision_<phase>_<time>.csv), so a replay can show exactly what the robot thought and try
@@ -20,6 +22,11 @@ import org.firstinspires.ftc.teamcode.John.Vision.HiveCamera;
  *   win_dh_deg from the robot's heading), err_in its distance from the pose, the step applied
  *   (step_x / step_y / step_h_deg, 0 when none) and result: applied / small (under 0.02 in and no
  *   heading step) / rejected (err over CORRECT_REJECT_IN).
+ * kind = mount: the camera values in use (JohnCamera), written before the first frame and again
+ *   whenever they change (a Dashboard edit), in result as
+ *   "fwd=..;left=..;height=..;yaw=..;pitch=..;roll=..;scale=.." (2026-12-18). The tag rows' fwd / left /
+ *   up came through these values, so undoing them gives the camera's raw reading and other values can
+ *   be tried offline, tag by tag.
  */
 public final class VisionLog {
 
@@ -29,6 +36,8 @@ public final class VisionLog {
 
     private final CsvLog log;
     private int frames;
+    /** The camera values last written (NaN: none yet). */
+    private final double[] mount = {Double.NaN, 0, 0, 0, 0, 0, 0};
 
     public VisionLog(String phase) {
         log = new CsvLog("john_vision_" + phase, HEADER);
@@ -41,6 +50,7 @@ public final class VisionLog {
             return;
         }
         frames++;
+        writeMountIfChanged(t);
         Double x = pose == null ? null : pose.x(), y = pose == null ? null : pose.y();
         Double h = pose == null ? null : Math.toDegrees(pose.heading());
         Double vx = v == null ? null : v.vx, vy = v == null ? null : v.vy;
@@ -62,6 +72,20 @@ public final class VisionLog {
         log.row(t, "corr", null, null, null, null, null, null, now.x(), now.y(), Math.toDegrees(now.heading()),
                 null, null, null, null, null, 1, 0, null, n, winX, winY, headings,
                 Double.isNaN(dhDeg) ? null : dhDeg, errIn, stepX, stepY, stepHDeg, result);
+    }
+
+    /** A mount row if the camera values differ from the last ones written (7 compares per frame; formats only on a change). */
+    private void writeMountIfChanged(double t) {
+        double[] now = {HiveCamera.FORWARD_IN, HiveCamera.LEFT_IN, HiveCamera.HEIGHT_IN, HiveCamera.YAW_DEG,
+                HiveCamera.PITCH_DEG, HiveCamera.ROLL_DEG, HiveCamera.DISTANCE_SCALE};
+        if (java.util.Arrays.equals(now, mount)) {
+            return;
+        }
+        System.arraycopy(now, 0, mount, 0, now.length);
+        String m = String.format(Locale.US, "fwd=%.3f;left=%.3f;height=%.3f;yaw=%.3f;pitch=%.3f;roll=%.3f;scale=%.4f",
+                now[0], now[1], now[2], now[3], now[4], now[5], now[6]);
+        log.row(t, "mount", null, null, null, null, null, null, null, null, null, null, null, null,
+                null, null, null, null, null, null, null, null, null, null, null, null, null, null, m);
     }
 
     public void close() {
