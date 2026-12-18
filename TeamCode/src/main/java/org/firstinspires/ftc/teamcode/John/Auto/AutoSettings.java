@@ -28,7 +28,7 @@ import java.util.Map;
  *   B / X                red / blue alliance
  *   dpad left / right    previous / next start tile
  *   left / right bumper  start delay - / + 1 s
- *   dpad up / down       park end: auto / audience end / far end (agree with the partner: SWARM
+ *   dpad up / down       park end: NEAREST / INWARD (A4 / A5) / OUTWARD (A5 / A6) (agree with the partner: SWARM
  *                        needs both robots parked, in the same 23" LOADING ZONE)
  *
  * The autonomous hands its last pose and which CELL is up to the TeleOp (savePose / loadPose /
@@ -139,13 +139,17 @@ public class AutoSettings {
         if (pad.dpadDownWasPressed()) parkEnd = ends[(parkEnd.ordinal() + 1) % ends.length];
     }
 
-    /** The park end as the drivers see it: with the seam for this alliance. */
+    /**
+     * The park end as the drivers see it (Game Setup and the INIT banner), in red names for both
+     * alliances, as the start tiles: the red LOADING ZONE is A5; INWARD = its end toward the field
+     * center (the A4 / A5 seam), OUTWARD = its end toward the far wall (the A5 / A6 seam). Blue: the
+     * same spots rotated (F3 / F2 and F2 / F1).
+     */
     public String parkEndName() {
-        boolean red = alliance == Alliance.RED;
         switch (parkEnd) {
-            case AUDIENCE: return red ? "audience end (A4 / A5 seam)" : "audience end (F3 / F2 seam)";
-            case FAR: return red ? "far end (A5 / A6 seam)" : "far end (F2 / F1 seam)";
-            default: return "auto (nearer end; away from a block)";
+            case AUDIENCE: return "INWARD (A4 / A5 seam)";
+            case FAR: return "OUTWARD (A5 / A6 seam)";
+            default: return "NEAREST (seam on his route)";
         }
     }
 

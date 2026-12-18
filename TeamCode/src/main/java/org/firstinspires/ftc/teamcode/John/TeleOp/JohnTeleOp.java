@@ -35,7 +35,9 @@ import org.firstinspires.ftc.teamcode.John.Pedro.PinpointMemory;
 import org.firstinspires.ftc.teamcode.John.Pedro.PathWatcher;
 import org.firstinspires.ftc.teamcode.John.RobotGeometry;
 import org.firstinspires.ftc.teamcode.John.ShootingZone;
+import org.firstinspires.ftc.robotcore.external.Telemetry;
 import org.firstinspires.ftc.teamcode.John.Util.Battery;
+import org.firstinspires.ftc.teamcode.John.Util.InitBanner;
 import org.firstinspires.ftc.teamcode.John.Util.CsvLog;
 import org.firstinspires.ftc.teamcode.John.Util.VisionLog;
 import org.firstinspires.ftc.teamcode.John.Util.HubReads;
@@ -183,8 +185,8 @@ public class JohnTeleOp extends LinearOpMode {
     // ---- Driving ----
     /** Testing: drive relative to the robot instead of the field (left stick button picks the forward end). */
     public static boolean ROBOT_CENTRIC = false;
-    public static double DRIVE_SCALE = 0.8;
-    public static double TURN_SCALE = 0.6;
+    public static double DRIVE_SCALE = 1.0;
+    public static double TURN_SCALE = 0.8;
     public static double STICK_DEADBAND = 0.05;
     /** Telemetry: the short driver view only (false), or also pose, camera, Pinpoint, IMU and controls. */
     public static boolean TELEMETRY_DETAILS = false;
@@ -486,6 +488,7 @@ public class JohnTeleOp extends LinearOpMode {
         int initFramesWithTags = 0;
         double nextGateTraceS = 0.25;
         double restVolts = Double.NaN;   // battery at rest, the last INIT reading (logged at START)
+        telemetry.setDisplayFormat(Telemetry.DisplayFormat.HTML);   // the INIT banner; CLASSIC again at START
         while (opModeInInit()) {
             hubs.clear();
             restVolts = Battery.read(hardwareMap);
@@ -494,7 +497,7 @@ public class JohnTeleOp extends LinearOpMode {
                 nextGateTraceS *= 2;
             }
             pinpointMemory.initLoop(initTimer.seconds());
-            telemetry.addLine(pinpointMemory.telemetryLine());
+            InitBanner banner = new InitBanner();
             // The alliance comes from Game Setup; B / X only without one (B is "intake reverse" in the
             // TeleOp, and pressed by habit in INIT it flipped the alliance: r0132)
             boolean pickRed = gamepad1.bWasPressed(), pickBlue = gamepad1.xWasPressed();
@@ -518,14 +521,14 @@ public class JohnTeleOp extends LinearOpMode {
                     initFramesWithTags++;
                 }
             }
+            String cameraProblem = null;
             if (!camera.available()) {
-                telemetry.addLine("!!! NO CAMERA: " + camera.status());
+                cameraProblem = "NO CAMERA: " + camera.status();
             } else if (initTimer.seconds() >= CAMERA_CHECK_S && initFrames == 0) {
-                telemetry.addLine("!!! THE LIMELIGHT SENDS NO FRAMES (pipeline " + HiveCamera.PIPELINE + " running? cable?)");
+                cameraProblem = "THE LIMELIGHT SENDS NO FRAMES (pipeline " + HiveCamera.PIPELINE + " running? cable?)";
             } else if (initTimer.seconds() >= CAMERA_CHECK_S && initFramesWithTags == 0) {
-                telemetry.addLine(String.format(Locale.US, "!!! THE CAMERA SEES NO HIVE TAGS in %d frames: the start pose "
-                        + "is a guess. Check the Limelight pipeline %d (AprilTag 36h11) / exposure / gain / lens, and "
-                        + "that John faces the HIVE", initFrames, HiveCamera.PIPELINE));
+                cameraProblem = String.format(Locale.US, "THE CAMERA SEES NO HIVE TAGS in %d frames: check the Limelight "
+                        + "pipeline %d / lens, and that John faces the HIVE", initFrames, HiveCamera.PIPELINE);
             }
             startFix.add(initFrame, wall.heading());
             walls.add(initFrame);
@@ -560,7 +563,7 @@ public class JohnTeleOp extends LinearOpMode {
                 startFrom = autoOk || autoLastResort || pinpointKept ? Start.AUTO : Start.WALL;
             }
             if (pinpointKept && !autoOk) {
-                telemetry.addLine("Start from AUTO: the Pinpoint has not moved since the autonomous ("
+                banner.note("Start from AUTO: the Pinpoint has not moved since the autonomous ("
                         + pinpointMemory.distanceTo(autoPose) + "); the camera check is ignored");
             }
             startNote = String.format(Locale.US, "auto pose %s: camera %s%s; Pinpoint %s%s", autoPose == null ? "none"
@@ -573,20 +576,40 @@ public class JohnTeleOp extends LinearOpMode {
                     : visionStart != null ? visionStart
                     : startFix.alongWall(wall, MIN_START_SAMPLES, RobotGeometry.LENGTH_IN / 2.0);
 
-            if (startFrom == Start.WALL && wallFound == null && visionStart == null
-                    && startFix.count() < MIN_START_SAMPLES) {
-                telemetry.addLine("!!! START POSE UNKNOWN: no autonomous pose, no tags. Field-centric will be WRONG"
-                        + " unless John is really at the start below. Point the camera at the HIVE, or after START"
-                        + " hold Back to re-position from the tags. !!!");
+            // ---- The banner: what needs attention, big, before the details ----
+            if (cameraProblem != null) {
+                banner.problem(cameraProblem);
             }
+            boolean poseUnknown = startFrom == Start.WALL && wallFound == null && visionStart == null
+                    && startFix.count() < MIN_START_SAMPLES;
+            if (poseUnknown && initTimer.seconds() >= CAMERA_CHECK_S) {
+                banner.problem("START POSE UNKNOWN: no autonomous pose, no tags. Field-centric will be WRONG unless John"
+                        + " is really at the start. Point the camera at the HIVE, or after START hold Back.");
+            } else if (startFrom == Start.WALL && cameraProblem == null && initFramesWithTags < START_SAMPLES) {
+                banner.waitFor(String.format(Locale.US, "CAMERA START FIX: %d / %d readings: keep still, do not press START",
+                        initFramesWithTags, START_SAMPLES));
+            }
+            if (startFrom == Start.AUTO && autoLastResort) {
+                banner.check(String.format(Locale.US, "Using the autonomous end pose from %.0f s ago, unchecked: right only"
+                        + " if John was not moved since (else dpad left / right, or Back after START)", autoAgeS));
+            }
+            if (Battery.level(restVolts) == Battery.Level.CHANGE) {
+                banner.problem(String.format(Locale.US, "CHANGE THE BATTERY: %.1f V at rest (needs %.1f V)", restVolts, Battery.LOW_V));
+            } else if (Battery.level(restVolts) == Battery.Level.LOW) {
+                banner.check(String.format(Locale.US, "Battery low: %.1f V at rest", restVolts));
+            }
+            if (!haveSetup) {
+                banner.check("No Game Setup saved: alliance by hand (B red, X blue)");
+            }
+            String startText = startFrom == Start.AUTO ? "FROM AUTO"
+                    : wallFound != null ? "ON A BACK WALL (camera)"
+                    : visionStart != null ? "FROM THE CAMERA"
+                    : (haveSetup ? settings.tile().name() : "C1") + " (tile)";
+            banner.show(telemetry, red, startText, null);
+            telemetry.addLine(pinpointMemory.telemetryLine());
             telemetry.addData("Alliance", haveSetup ? "%s   (from %s; drivers at the %s wall)"
                             : "%s   (%sno Game Setup saved: B red, X blue; drivers at the %s wall)",
                     red ? "RED" : "BLUE", haveSetup ? setupSource : "", red ? "red" : "blue");
-            if (startFrom == Start.AUTO && autoLastResort) {
-                telemetry.addLine(String.format(Locale.US, "!!! Using the autonomous end pose from %.0f s ago (no tags to "
-                        + "check it): right only if John was not moved since. Else dpad left / right or Back after START. !!!",
-                        autoAgeS));
-            }
             telemetry.addData("Start from", "%s   (dpad left / right)%s", startFrom,
                     autoPose == null ? ": no autonomous pose"
                             : !autoPossible ? ": the autonomous pose " + Drawing.format(autoPose) + " is impossible, not used"
@@ -609,7 +632,7 @@ public class JohnTeleOp extends LinearOpMode {
                             start.y(), startFix.ySpread(), startFix.count());
                     double xCheck = startFix.x() - wall.x();
                     telemetry.addData("X check", "tags say %.1f, wall %.1f (%+.1f)%s", startFix.x(), wall.x(), xCheck,
-                            Math.abs(xCheck) > X_CHECK_WARN_IN ? "  <- NOT FLUSH, or camera mount / tag size off?" : "");
+                            Math.abs(xCheck) > X_CHECK_WARN_IN ? "  (NOT FLUSH, or camera mount / tag size off?)" : "");
                 } else {
                     telemetry.addData("Along the wall", "NO TAG FIX (%d readings): would use Y %.1f (%s)",
                             startFix.count(), wall.y(), haveSetup ? "Game Setup tile " + settings.tile() : "tile C1");
@@ -626,6 +649,7 @@ public class JohnTeleOp extends LinearOpMode {
             Drawing.drawTags(packet.fieldOverlay(), start, initFrame);
             dashboard.sendTelemetryPacket(packet);
         }
+        telemetry.setDisplayFormat(Telemetry.DisplayFormat.CLASSIC);
         if (isStopRequested()) {
             camera.stop();
             log.close();

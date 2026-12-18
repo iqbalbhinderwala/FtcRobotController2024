@@ -38,7 +38,9 @@ import org.firstinspires.ftc.teamcode.John.Pedro.PinpointMemory;
 import org.firstinspires.ftc.teamcode.John.Pedro.PathWatcher;
 import org.firstinspires.ftc.teamcode.John.RobotGeometry;
 import org.firstinspires.ftc.teamcode.John.ShootingZone;
+import org.firstinspires.ftc.robotcore.external.Telemetry;
 import org.firstinspires.ftc.teamcode.John.Util.Battery;
+import org.firstinspires.ftc.teamcode.John.Util.InitBanner;
 import org.firstinspires.ftc.teamcode.John.Util.CsvLog;
 import org.firstinspires.ftc.teamcode.John.Util.VisionLog;
 import org.firstinspires.ftc.teamcode.John.Util.HubReads;
@@ -563,14 +565,11 @@ public class JohnAuto extends LinearOpMode {
         int initFrames = 0;
         int initFramesWithTags = 0;
         double restVolts = Double.NaN;   // battery at rest, the last INIT reading (logged at START)
+        telemetry.setDisplayFormat(Telemetry.DisplayFormat.HTML);   // the INIT banner; CLASSIC again at START
         while (opModeInInit()) {
             hubs.clear();
             restVolts = Battery.read(hardwareMap);
-            if (Battery.level(restVolts) != Battery.Level.OK) {
-                telemetry.addLine(Battery.text(restVolts));
-            }
             pinpointMemory.initLoop(initTimer.seconds());
-            telemetry.addLine(pinpointMemory.telemetryLine());
             Pose wall = wallStart(settings);
             HiveCamera.Frame initFrame = camera.poll();
             if (initFrame != null) {
@@ -582,16 +581,43 @@ public class JohnAuto extends LinearOpMode {
             }
             startFix.add(initFrame, wall.heading());
             double prongDeg = shooter.indexer().readDegreesNow();
-            if (Math.abs(prongDeg) > START_PRONG_REZERO_DEG) {
-                telemetry.addLine(String.format(Locale.US, "!!! PRONG reads %.0f deg (closed = 0): it will be zeroed "
-                        + "at START (the preloaded prong is closed). Check it is vertical down.", prongDeg));
-            }
             String cameraWarning = cameraWarning(initTimer.seconds(), initFrames,
                     planB() ? Math.max(1, initFramesWithTags) : initFramesWithTags);   // plan B: no tag until the tip
-            if (cameraWarning != null) {
-                telemetry.addLine("!!! " + cameraWarning);
-            }
             Pose start = startPose(wall, startFix);
+
+            // ---- The banner: what needs attention, big, before the details ----
+            InitBanner banner = new InitBanner();
+            if (!haveSettings) {
+                banner.problem("NO GAME SETUP: this autonomous will not run. Stop, run [John] Game Setup, INIT again.");
+            }
+            if (cameraWarning != null) {
+                banner.problem(cameraWarning);
+            }
+            if (Battery.level(restVolts) == Battery.Level.CHANGE) {
+                banner.problem(String.format(Locale.US, "CHANGE THE BATTERY: %.1f V at rest (needs %.1f V)", restVolts, Battery.LOW_V));
+            } else if (Battery.level(restVolts) == Battery.Level.LOW) {
+                banner.check(String.format(Locale.US, "Battery low: %.1f V at rest", restVolts));
+            }
+            if (Math.abs(prongDeg) > START_PRONG_REZERO_DEG) {
+                banner.check(String.format(Locale.US, "Prong reads %.0f deg: check it is vertical down (zeroed at START)", prongDeg));
+            }
+            if (planB()) {
+                banner.note("Plan B: no tags until the HIVE tips (expected)");
+            } else if (cameraWarning == null && startFix.count() < START_SAMPLES) {
+                banner.waitFor(String.format(Locale.US, "CAMERA START FIX: %d / %d readings: keep still, do not press START",
+                        startFix.count(), START_SAMPLES));
+            } else if (cameraWarning == null && !useCamera(startFix)) {
+                banner.check(String.format(Locale.US, "Camera start fix unsteady (spread %.1f in): using the tile; "
+                        + "is John flush on the wall?", startFix.ySpread()));
+            }
+            if (haveSettings) {
+                banner.show(telemetry, settings.alliance() == AutoSettings.Alliance.RED, tileName(settings),
+                        settings.parkEndName() + (settings.delayS() > 0
+                                ? String.format(Locale.US, " &nbsp; DELAY %.0f s", settings.delayS()) : ""));
+            } else {
+                banner.show(telemetry, true, "?", null);
+            }
+            telemetry.addLine(pinpointMemory.telemetryLine());
             if (haveSettings) {
                 telemetry.addLine("Game Setup:");
                 if (planB()) {
@@ -631,6 +657,7 @@ public class JohnAuto extends LinearOpMode {
             }
             dashboard.sendTelemetryPacket(packet);
         }
+        telemetry.setDisplayFormat(Telemetry.DisplayFormat.CLASSIC);
         if (isStopRequested()) {
             camera.stop();
             return;
