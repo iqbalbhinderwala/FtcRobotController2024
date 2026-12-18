@@ -339,13 +339,15 @@ public class JohnAuto extends LinearOpMode {
      * there, then along the wall into the zone (parkFinish). Not down into the zone at the park X:
      * Interleague Q3 (r3849) came down square to the wall onto a partner parked there and pushed it
      * toward the wall for 3.6 s (a robot touching the wall at the end of AUTO loses LEAVE). The lane:
-     * John's center PARK_LANE_OFF_ZONE_IN out from the zone's line (an 18" robot against the wall
-     * sticks 6.4" out of the 11.6" zone, John's half width 8.6", 2" between). Not straight across:
+     * John's center PARK_LANE_OFF_ZONE_IN out from the zone's line: 20" clears an 18 x 18 robot (AUTO
+     * size) parked up to 3" off the wall (it reaches 9.4" out of the 11.6" zone; John's half width 8.6",
+     * 2" between). At 17" one 2" off the wall blocked the lane after blocking the first end: not parked
+     * (park_whatif, 2026-12-18; +0.3 to +0.5 s). Not straight across:
      * from match 4's shot-2 spot that line runs through a robot on the F2 / F1 seam (simulation,
      * 2026-11-19).
      */
     public static double PARK_BACKOFF_IN = 3.0;
-    public static double PARK_LANE_OFF_ZONE_IN = 17.0;
+    public static double PARK_LANE_OFF_ZONE_IN = 20.0;
     /**
      * At the second end (the first was blocked): park this far inside the zone, not on the seam
      * (8.5"), leaving 20" of the 24" zone to the robot that blocked (it may reach toward this end).
