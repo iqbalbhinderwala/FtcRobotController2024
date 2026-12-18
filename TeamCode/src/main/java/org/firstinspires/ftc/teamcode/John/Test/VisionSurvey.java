@@ -78,7 +78,13 @@ public class VisionSurvey extends LinearOpMode {
     public static boolean FULL_GRID = true;
     public static boolean EXPOSURE_SECTION = true;
     public static int EXPOSURE_PIPELINE = 1;
-    public static double DRIVE_IPS = 12;
+    public static double DRIVE_IPS = 25;
+    /**
+     * Stall check (2026-12-17: at 12 in/s the first strafe out of D6 stayed in the strafe dead zone,
+     * motors clicking): Y held, more than STALL_S into the path, under STALL_IPS and STALL_FAR_IN from
+     * the end -> the path is restarted STALL_STEP times faster, up to MAX_IPS (noted in the steps log).
+     */
+    public static double STALL_S = 0.6, STALL_IPS = 3.0, STALL_FAR_IN = 3.0, STALL_STEP = 1.5, MAX_IPS = 35;
     public static double TURN_DPS = 45;
     public static double SETTLE_MS = 500;
     public static double RECORD_MS = 2500;
@@ -438,6 +444,7 @@ public class VisionSurvey extends LinearOpMode {
             switch (s.kind) {
                 case DRIVE:
                     ok = drive(s);
+                    note = boostNote;
                     break;
                 case TURN:
                     ok = turn(s.hDeg, s.dps, true);
@@ -458,7 +465,7 @@ public class VisionSurvey extends LinearOpMode {
                     break;
                 case PASS:
                     ok = pass(s);
-                    note = ok ? "" : "interrupted";
+                    note = (ok ? "" : "interrupted ") + boostNote;
                     break;
                 case SWEEP:
                     ok = sweep(s);
@@ -504,27 +511,32 @@ public class VisionSurvey extends LinearOpMode {
     private boolean drive(Step s) {
         Pose target = new Pose(s.x, s.y, follower.pose().heading());
         if (dist(follower.pose(), target) < 0.5) return true;
-        return followHeld(() -> route(follower.pose(), target, s.ips), "drive");
+        return followHeld(ips -> route(follower.pose(), target, ips), s.ips, target, "drive");
     }
 
     private boolean pass(Step s) {
         Pose target = new Pose(s.x, s.y, Math.toRadians(s.hDeg));
         recording = true;
-        boolean ok = followHeld(() -> {
+        boolean ok = followHeld(ips -> {
             Pose a = follower.pose();
             return line(new Pose(a.x(), a.y(), target.heading()), target).constant(target)
-                    .with(foresight.maxVelocityConstraint.at(s.ips));
-        }, "pass");
+                    .with(foresight.maxVelocityConstraint.at(ips));
+        }, s.ips, target, "pass");
         recording = false;
         return ok;
     }
 
     private interface PathMaker {
-        Path make();
+        Path make(double ips);
     }
 
-    private boolean followHeld(PathMaker maker, String what) {
+    /** The last drive / pass's stall boosts ("" if none), for the steps log. */
+    private String boostNote = "";
+
+    private boolean followHeld(PathMaker maker, double ips0, Pose target, String what) {
         boolean active = false;
+        double ips = ips0;
+        boostNote = "";
         ElapsedTime t = new ElapsedTime();
         ElapsedTime total = new ElapsedTime();
         while (opModeIsActive()) {
@@ -542,12 +554,20 @@ public class VisionSurvey extends LinearOpMode {
             }
             prompt = what + "...";
             if (!active) {
-                follower.follow(maker.make());
+                follower.follow(maker.make(ips));
                 active = true;
                 t.reset();
             }
             if (t.milliseconds() > 150 && !follower.following()) {
                 return true;
+            }
+            Velocity v = follower.velocity();
+            if (t.seconds() > STALL_S && Math.hypot(v.vx, v.vy) < STALL_IPS && dist(follower.pose(), target) > STALL_FAR_IN
+                    && ips < MAX_IPS - 1e-6) {
+                ips = Math.min(MAX_IPS, ips * STALL_STEP);   // not moving: ask for more speed
+                boostNote = String.format(Locale.US, "stalled: boosted to %.0f ips", ips);
+                follower.follow(maker.make(ips));
+                t.reset();
             }
             if (total.seconds() > PATH_TIMEOUT_S) return fail("path timeout");
         }
