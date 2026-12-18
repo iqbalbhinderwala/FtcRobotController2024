@@ -693,6 +693,8 @@ public class JohnTeleOp extends LinearOpMode {
         boolean holdMode = HOLD_WHEN_RELEASED;
         double headingHold = Double.NaN;   // field heading held while driving (NaN = none yet)
         double[] fieldVel = {0.0, 0.0};   // odometry speed (field, in/s), filtered, for STRAIGHT HOLD
+        ApproachLimiter approach = new ApproachLimiter();   // walls / FLOWERs / HIVE frame at most at the HIT speed
+        boolean approachWas = false;
         Pose velPose = null;
         double velT = 0.0;
         double lastCmdDir = Double.NaN;   // the last loop's commanded field direction (rad)
@@ -1197,6 +1199,13 @@ public class JohnTeleOp extends LinearOpMode {
                     }
                 }
                 lastCmdDir = cmdDir;
+                if (!startUnknown) {
+                    powers = approach.limit(powers, pose, fieldVel);
+                    if (approach.limiting() && !approachWas && event == null) {
+                        event = approach.status();
+                    }
+                    approachWas = approach.limiting();
+                }
                 if (assistHeld || driveAim) {
                     // Aim assist: the driver drives, the heading locks onto the CELL
                     DrivePowers locked = ManualDrive.headingLock(follower,
@@ -1381,6 +1390,9 @@ public class JohnTeleOp extends LinearOpMode {
             }
             if (TELEMETRY_DETAILS) {
                 telemetry.addData("Pose (FTC)", Drawing.format(pose));
+                if (approach.limiting()) {
+                    telemetry.addLine(approach.status());
+                }
                 telemetry.addData("Target", "(%.1f, %.1f) %s", target[0], target[1], tracker.source());
                 telemetry.addData("Shooter", shooter.status());
                 if (autoCorrect) {

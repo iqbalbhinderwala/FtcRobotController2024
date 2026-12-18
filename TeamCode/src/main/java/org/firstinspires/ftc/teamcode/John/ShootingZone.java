@@ -84,6 +84,15 @@ public class ShootingZone {
 
     private static final double FIELD_HALF = FieldGeometry.WALL;
 
+    /** The FLOWERs, as FLOWERS above: {wall axis, side, center along the wall} (a copy). */
+    public static double[][] flowers() {
+        double[][] out = new double[FLOWERS.length][];
+        for (int i = 0; i < FLOWERS.length; i++) {
+            out[i] = FLOWERS[i].clone();
+        }
+        return out;
+    }
+
     private ShootingZone() {}
 
     /**
