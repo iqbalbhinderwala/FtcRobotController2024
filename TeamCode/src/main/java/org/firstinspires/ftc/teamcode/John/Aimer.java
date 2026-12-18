@@ -37,6 +37,13 @@ public class Aimer {
     public static double AIM_TIMEOUT_MS = 2500;
     public static double AIM_MAX_ERROR_DEG = 4.0;
     public static int MAX_REFINES = 3;
+    /**
+     * While still turning, follow a camera target that moved by more than half AIM_TOLERANCE_DEG
+     * (up to MAX_RETARGETS times), so the turn ends at the right heading instead of refining after
+     * it (2026-12-17 replay: 22 of 46 re-aimed Interleague aims had such frames, all within 1.5 deg).
+     */
+    public static boolean MID_TURN_RETARGET = true;
+    public static int MAX_RETARGETS = 5;
     /** Added to the aim heading (counter-clockwise), if the shots pull to one side. */
     public static double AIM_TRIM_DEG = 0.0;
     public static double VISION_WAIT_MS = 400;
@@ -63,6 +70,7 @@ public class Aimer {
     private final ElapsedTime timer = new ElapsedTime();
     private Pose aimPose;
     private int refines;
+    private int retargets;
     private double alignedSinceMs = -1;
     private String status = "";
     private String event;
@@ -146,6 +154,7 @@ public class Aimer {
         onAim = true;
         fireToleranceRad = Math.toRadians(FIRE_TOLERANCE_DEG);
         refines = 0;
+        retargets = 0;
         alignedSinceMs = -1;
         timer.reset();
         status = "turning";
@@ -165,6 +174,17 @@ public class Aimer {
         double now = timer.milliseconds();
         if (!aligned) {
             alignedSinceMs = -1;
+            if (MID_TURN_RETARGET && retargets < MAX_RETARGETS) {
+                double newAim = aimHeading(aimPose);
+                double change = Math.abs(normalize(newAim - aimPose.heading()));
+                if (change > Math.toRadians(AIM_TOLERANCE_DEG) / 2.0) {
+                    retargets++;
+                    aimPose = aimPose.withHeading(newAim);
+                    follower.hold(aimPose);
+                    event = String.format(Locale.US, "retarget %d mid-turn: aim %.1f deg (%.1f deg change, %s)",
+                            retargets, Math.toDegrees(newAim), Math.toDegrees(change), tracker.source());
+                }
+            }
         } else if (alignedSinceMs < 0) {
             alignedSinceMs = now;
         }

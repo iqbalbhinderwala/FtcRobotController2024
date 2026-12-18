@@ -20,6 +20,13 @@ import java.util.Locale;
  *  - Where: the up CELL's tag cluster center as seen from the robot's odometry pose, averaged over
  *    the sightings of the last VISION_MAX_AGE_MS; seen from the same pose that is used to aim, a
  *    small odometry drift cancels out. Without a recent sighting: the nominal place (HiveTags).
+ *  - Moving frames (MOVING_FRAMES, 2026-12-17): without a recent still sighting, frames taken on the
+ *    move also place the CELL: seen from the odometry pose at the frame's capture time (the pose
+ *    history, ageMs back), only while turning slower than MOVING_TURN_DPS and with the tags seen
+ *    within MOVING_VIEW_DEG of face-on; the median of the last VISION_MAX_AGE_MS. They never change
+ *    which CELL is up. Replay of the Interleague TeleOps (aim_moving_replay.py): 42 of 63 aims start
+ *    within 1.5 deg of the final heading instead of 29, none worse; still frames win when present
+ *    (the survey: 0.4" off standing still, 1.3-1.6" on the move).
  *  - Confirmed: the last time a frame agreed with the current up CELL (msSinceConfirmed()).
  *  - Tipping: the up CELL's tags measured TIP_DROP_IN lower than a baseline (its height when a
  *    volley started) in TIP_FRAMES frames in a row: the HIVE has started to tip (tipping()).
@@ -50,6 +57,17 @@ public class CellTracker {
 
     /** STEADY: one CELL up, kept current by the camera. TIPPING: swinging over (startTip()). */
     public enum HiveState { STEADY, TIPPING }
+    /** Use frames taken on the move when there is no recent still sighting (see the class notes). */
+    public static boolean MOVING_FRAMES = true;
+    /** Moving frames: only while turning slower than this. */
+    public static double MOVING_TURN_DPS = 90.0;
+    /** Moving frames: the tags' median view angle (0 = face-on) must be under this. */
+    public static double MOVING_VIEW_DEG = 55.0;
+    /** Moving frames: at least this many in the last VISION_MAX_AGE_MS to be used. */
+    public static int MOVING_MIN_FRAMES = 3;
+    /** Moving frames: added to the frame's own age when looking up the capture pose. */
+    public static double MOVING_EXTRA_AGE_MS = 0.0;
+
     /** An up CELL height older than this is not used. */
     public static double HEIGHT_MAX_AGE_MS = 300;
 
@@ -59,6 +77,9 @@ public class CellTracker {
     private HiveState hiveState = HiveState.STEADY;
     private double tipStartMs;
     private final ArrayDeque<double[]> sightings = new ArrayDeque<>();   // {time ms, x, y}
+    private final ArrayDeque<double[]> movingSightings = new ArrayDeque<>();   // {time ms, x, y}
+    private final ArrayDeque<double[]> poseHistory = new ArrayDeque<>();   // {time ms, x, y, heading}
+    private static final double POSE_HISTORY_MS = 500;
     private final ElapsedTime clock = new ElapsedTime();
     private final ElapsedTime stillFor = new ElapsedTime();
     private boolean still;
@@ -92,7 +113,90 @@ public class CellTracker {
     public boolean update(HiveCamera.Frame frame, Follower follower) {
         Velocity v = follower.velocity();
         boolean nowStill = Math.hypot(v.vx, v.vy) < STILL_SPEED_IPS && Math.abs(v.omega) < Math.toRadians(STILL_TURN_DPS);
-        return update(frame, follower.pose(), nowStill);
+        Pose pose = follower.pose();
+        double now = clock.milliseconds();
+        poseHistory.addLast(new double[]{now, pose.x(), pose.y(), pose.heading()});
+        while (poseHistory.size() > 2 && now - poseHistory.peekFirst()[0] > POSE_HISTORY_MS) {
+            poseHistory.removeFirst();
+        }
+        boolean used = update(frame, pose, nowStill);
+        if (!used && frame != null && !nowStill && MOVING_FRAMES) {
+            useMovingFrame(frame, Math.abs(Math.toDegrees(v.omega)));
+        }
+        return used;
+    }
+
+    /** A frame taken on the move: a moving sighting if it passes the gates (see the class notes). */
+    private void useMovingFrame(HiveCamera.Frame frame, double turnDps) {
+        if (hiveState != HiveState.STEADY || turnDps > MOVING_TURN_DPS || frame.tags.isEmpty()) {
+            return;
+        }
+        Pose at = poseAt(clock.milliseconds() - frame.ageMs - MOVING_EXTRA_AGE_MS);
+        if (at == null) {
+            return;
+        }
+        TagLocalizer.UpCell cell = TagLocalizer.upCell(frame, at, red);
+        if (cell == null || cell.tags == 0 || cell.audience != upAudience) {
+            return;
+        }
+        if (medianViewDeg(frame, at) >= MOVING_VIEW_DEG) {
+            return;
+        }
+        movingSightings.addLast(new double[]{clock.milliseconds(), cell.x, cell.y});
+        while (movingSightings.size() > 60) {
+            movingSightings.removeFirst();
+        }
+    }
+
+    /** The odometry pose at time {@code t} (ms on this tracker's clock), interpolated; null if not covered. */
+    private Pose poseAt(double t) {
+        double[] before = null;
+        for (double[] p : poseHistory) {
+            if (p[0] <= t) {
+                before = p;
+            } else if (before == null) {
+                return null;   // older than the history
+            } else {
+                double k = (t - before[0]) / (p[0] - before[0]);
+                double dh = Math.atan2(Math.sin(p[3] - before[3]), Math.cos(p[3] - before[3]));
+                return new Pose(before[1] + (p[1] - before[1]) * k, before[2] + (p[2] - before[2]) * k,
+                        before[3] + dh * k);
+            }
+        }
+        return before == null ? null : new Pose(before[1], before[2], before[3]);
+    }
+
+    /**
+     * Median angle (degrees) between our HIVE's tags' faces and the line to the lens, from the
+     * nominal tag places: the tags face down, tipped TILT_DEG toward the up end.
+     */
+    private double medianViewDeg(HiveCamera.Frame frame, Pose robot) {
+        double cos = Math.cos(robot.heading()), sin = Math.sin(robot.heading());
+        double lx = robot.x() + HiveCamera.FORWARD_IN * cos - HiveCamera.LEFT_IN * sin;
+        double ly = robot.y() + HiveCamera.FORWARD_IN * sin + HiveCamera.LEFT_IN * cos;
+        double lz = HiveCamera.HEIGHT_IN;
+        double tilt = Math.toRadians(HiveTags.TILT_DEG);
+        java.util.List<Double> angles = new java.util.ArrayList<>();
+        for (HiveCamera.Tag tag : frame.tags) {
+            if (HiveTags.red(tag.id) != red) {
+                continue;
+            }
+            boolean audience = HiveTags.audience(tag.id);
+            boolean up = audience == upAudience;
+            double vx = lx - HiveTags.cellX(audience, up);
+            double vy = ly - HiveTags.tagY(tag.id);
+            double vz = lz - HiveTags.cellZ(up);
+            double nx = (audience == up ? 1.0 : -1.0) * Math.sin(tilt);
+            double nz = -Math.cos(tilt);
+            double c = (vx * nx + vz * nz) / Math.sqrt(vx * vx + vy * vy + vz * vz);
+            angles.add(Math.toDegrees(Math.acos(Math.max(-1.0, Math.min(1.0, c)))));
+        }
+        if (angles.isEmpty()) {
+            return Double.POSITIVE_INFINITY;
+        }
+        java.util.Collections.sort(angles);
+        int n = angles.size();
+        return n % 2 == 1 ? angles.get(n / 2) : (angles.get(n / 2 - 1) + angles.get(n / 2)) / 2.0;
     }
 
     /**
@@ -129,6 +233,7 @@ public class CellTracker {
             }
             upAudience = cell.audience;
             sightings.clear();
+            movingSightings.clear();
             disagreeFrames = 0;
             tipsSeen++;
             event = String.format(java.util.Locale.US, "HIVE tip %d seen: the camera sees the %s CELL up (tags at %.1f in)",
@@ -196,13 +301,16 @@ public class CellTracker {
         return clock.milliseconds() - lastConfirmedMs;
     }
 
-    /** Target {x, y}: the mean of the recent sightings, or the up CELL's nominal place. */
     /** How far (inches) the robot is from where the camera last confirmed the up CELL (infinite: never). */
     public double inchesSinceConfirmed(Pose now) {
         return lastConfirmedPose == null ? Double.POSITIVE_INFINITY
                 : Math.hypot(now.x() - lastConfirmedPose.x(), now.y() - lastConfirmedPose.y());
     }
 
+    /**
+     * Target {x, y}: the mean of the recent still sightings, else the median of the recent moving
+     * ones (MOVING_FRAMES), else the up CELL's nominal place.
+     */
     public double[] target() {
         double now = clock.milliseconds();
         double sx = 0, sy = 0;
@@ -217,7 +325,46 @@ public class CellTracker {
         if (n > 0) {
             return new double[]{sx / n, sy / n};
         }
+        double[] moving = movingTarget();
+        if (moving != null) {
+            return moving;
+        }
         return new double[]{HiveTags.cellX(upAudience, true), HiveTags.hiveY(red)};
+    }
+
+    /** Median of the recent moving sightings, or null with fewer than MOVING_MIN_FRAMES (or switched off). */
+    private double[] movingTarget() {
+        if (!MOVING_FRAMES) {
+            return null;
+        }
+        double now = clock.milliseconds();
+        java.util.List<Double> xs = new java.util.ArrayList<>(), ys = new java.util.ArrayList<>();
+        for (double[] s : movingSightings) {
+            if (now - s[0] <= VISION_MAX_AGE_MS) {
+                xs.add(s[1]);
+                ys.add(s[2]);
+            }
+        }
+        if (xs.size() < Math.max(1, MOVING_MIN_FRAMES)) {
+            return null;
+        }
+        return new double[]{median(xs), median(ys)};
+    }
+
+    private static double median(java.util.List<Double> v) {
+        java.util.Collections.sort(v);
+        int n = v.size();
+        return n % 2 == 1 ? v.get(n / 2) : (v.get(n / 2 - 1) + v.get(n / 2)) / 2.0;
+    }
+
+    /** Moving sightings in the last VISION_MAX_AGE_MS (counted even when too few to be used). */
+    public int recentMovingSightings() {
+        double now = clock.milliseconds();
+        int n = 0;
+        for (double[] s : movingSightings) {
+            if (now - s[0] <= VISION_MAX_AGE_MS) n++;
+        }
+        return n;
     }
 
     public int recentSightings() {
@@ -231,7 +378,10 @@ public class CellTracker {
 
     public String source() {
         int n = recentSightings();
-        return n > 0 ? "camera, " + n + " frames" : "nominal";
+        if (n > 0) {
+            return "camera, " + n + " frames";
+        }
+        return movingTarget() != null ? "moving camera, " + recentMovingSightings() + " frames" : "nominal";
     }
 
     /** The up CELL is the audience one (else the far one). */
@@ -242,6 +392,7 @@ public class CellTracker {
     /** Drops the CELL sightings: their positions came from a pose that has since been corrected. */
     public void forgetSightings() {
         sightings.clear();
+        movingSightings.clear();
     }
 
     /** Sets the up CELL by hand (or from an assumption), STEADY; the camera still corrects it. */
@@ -249,6 +400,7 @@ public class CellTracker {
         hiveState = HiveState.STEADY;
         if (audience != upAudience) {
             sightings.clear();
+            movingSightings.clear();
             upHeight = Double.NaN;
             lastConfirmedMs = Double.NEGATIVE_INFINITY;
         }
