@@ -375,11 +375,13 @@ public class JohnAuto extends LinearOpMode {
      * Before the last park stretch: just off the red wall, this far outside the seam John parks on, at
      * the park heading; the drive there goes around the HIVE frame (ShootingZone.route). The last
      * stretch then slides along the wall onto the seam, so a robot in the way is pushed along the
-     * wall, not into it. 18": the drop to the wall must miss a robot that reaches out of the zone (day 2
-     * M5, r1176: one reached 8" out, to X -16; at 12" the drop pushed it into the red wall); park_whatif
-     * sweep 2026-12-18: +0.2 to +1.8 s over 12".
+     * wall, not into it. 26": the drop to the wall must miss a robot that reaches out of the zone (day 2
+     * M5, r1176: one reached 8" out, to X -16; at 12" the drop pushed it into the red wall). At the
+     * audience end 26" misses an 18 x 18 robot even 1" into the zone; at 18" one 1-6" in that gives way
+     * was pushed into the red wall (LEAVE lost). park_whatif 2026-12-18: +0.4 to +0.9 s typical, latest
+     * park 28.8 s. The far end has no room (clamped PARK_SIDE_WALL_GAP_IN off the far wall).
      */
-    public static double PARK_APPROACH_OUT_IN = 18.0;
+    public static double PARK_APPROACH_OUT_IN = 26.0;
     /**
      * Parked, the camera wall stays this far off the red wall: John must not touch the wall when
      * parked, with room for odometry error, and it clears a ball lying against the wall (2.8"; r0186
