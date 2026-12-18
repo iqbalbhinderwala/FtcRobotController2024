@@ -10,6 +10,7 @@ import com.pedropathing.math.Velocity;
 import com.pedropathing.paths.Path;
 import com.qualcomm.robotcore.util.ElapsedTime;
 
+import java.util.ArrayDeque;
 import java.util.Locale;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
@@ -18,9 +19,13 @@ import java.util.function.Supplier;
 /**
  * Watches the follower while it drives a path, for another robot (or a wall) in the way. John has no
  * distance sensors, so it goes by what the odometry says:
- *  - BLOCKED: slower than BLOCKED_SPEED_IPS (and turning slower than BLOCKED_TURN_DPS) for
+ *  - BLOCKED: moved less than BLOCKED_MOVE_IN and turned less than BLOCKED_TURN_DEG over the last
  *    BLOCKED_MS while more than MIN_REMAINING_IN of the path is left (Pedro's remainingDistance:
- *    of the current leg, so not near a leg's end): something stops it;
+ *    of the current leg, so not near a leg's end): something stops it. By the pose, not the speed:
+ *    the Pinpoint speed comes in ~0.7 in/s steps and jitters between -2.1 and +2.1 in/s while John
+ *    pushes against a robot, which kept restarting a speed timer (Interleague Q3 Auto: pushed a parked
+ *    robot from 20.8 s, BLOCKED only at 24.2 s; the pose rule trips at 21.2 s, and in 15 Autos it
+ *    trips nowhere the robot was not really stuck);
  *  - PUSHED: more than PUSHED_IN to the side of the path for PUSHED_MS: something shoves it aside.
  *    Only the distance across the path counts (along Pedro's normal at the closest point): at full
  *    speed John runs a few inches past the end of a leg before Pedro moves on to the next one, and
@@ -39,8 +44,10 @@ import java.util.function.Supplier;
 public class PathWatcher {
 
     public static boolean ENABLED = true;
+    /** Below this speed near a path's end the robot counts as stalled there ("as far as it goes"). */
     public static double BLOCKED_SPEED_IPS = 2.0;
-    public static double BLOCKED_TURN_DPS = 15.0;
+    public static double BLOCKED_MOVE_IN = 0.5;
+    public static double BLOCKED_TURN_DEG = 7.5;
     public static double BLOCKED_MS = 500;
     public static double MIN_REMAINING_IN = 3.0;
     public static double PUSHED_IN = 5.0;
@@ -69,7 +76,8 @@ public class PathWatcher {
     private final Follower follower;
     private final Consumer<String> log;
     private final ElapsedTime timer = new ElapsedTime();
-    private double slowSinceMs = -1;
+    /** Poses since the start grace ended: {ms, x, y, heading rad}, oldest first, BLOCKED_MS back at most. */
+    private final ArrayDeque<double[]> recent = new ArrayDeque<>();
     private double offSinceMs = -1;
     private String reason = "";
     private int trips;
@@ -84,8 +92,31 @@ public class PathWatcher {
     /** Starts watching a new path. */
     public void start() {
         timer.reset();
-        slowSinceMs = -1;
+        recent.clear();
         offSinceMs = -1;
+    }
+
+    /**
+     * Adds this loop's pose and returns how far the robot moved and turned since BLOCKED_MS ago, as
+     * {inches, degrees}, or null if the samples do not reach back that far yet.
+     */
+    private double[] movedOverWindow(double now, Pose pose) {
+        recent.addLast(new double[]{now, pose.x(), pose.y(), pose.heading()});
+        // Keep the newest sample that is at least BLOCKED_MS old as the reference
+        while (recent.size() > 1) {
+            double[] first = recent.pollFirst();
+            if (now - recent.peekFirst()[0] < BLOCKED_MS) {
+                recent.addFirst(first);
+                break;
+            }
+        }
+        double[] ref = recent.peekFirst();
+        if (now - ref[0] < BLOCKED_MS) {
+            return null;
+        }
+        double dh = pose.heading() - ref[3];
+        return new double[]{Math.hypot(pose.x() - ref[1], pose.y() - ref[2]),
+                Math.abs(Math.toDegrees(Math.atan2(Math.sin(dh), Math.cos(dh))))};
     }
 
     /** Call every loop while a path is followed (after follower.update()). */
@@ -102,15 +133,12 @@ public class PathWatcher {
         double speed = Math.hypot(v.vx, v.vy);
         double remaining = follower.remainingDistance();
 
-        boolean slow = speed < BLOCKED_SPEED_IPS && Math.abs(v.omega) < Math.toRadians(BLOCKED_TURN_DPS)
-                && remaining > MIN_REMAINING_IN;
-        if (!slow) {
-            slowSinceMs = -1;
-        } else if (slowSinceMs < 0) {
-            slowSinceMs = now;
-        } else if (now - slowSinceMs >= BLOCKED_MS) {
-            reason = String.format(Locale.US, "BLOCKED at (%.1f, %.1f): %.1f in/s for %.0f ms, %.1f in of the path left",
-                    pose.x(), pose.y(), speed, now - slowSinceMs, remaining);
+        double[] moved = movedOverWindow(now, pose);
+        if (moved != null && remaining > MIN_REMAINING_IN
+                && moved[0] < BLOCKED_MOVE_IN && moved[1] < BLOCKED_TURN_DEG) {
+            reason = String.format(Locale.US,
+                    "BLOCKED at (%.1f, %.1f): moved %.2f in, turned %.1f deg in %.0f ms (%.1f in/s), %.1f in of the path left",
+                    pose.x(), pose.y(), moved[0], moved[1], BLOCKED_MS, speed, remaining);
             return Trip.BLOCKED;
         }
 
@@ -537,13 +565,12 @@ public class PathWatcher {
         Velocity v = follower.velocity();
         double speed = Math.hypot(v.vx, v.vy);
         // Near the end a stall is the creep's own business ("as far as it goes" / one more push), not BLOCKED
-        if (speed >= BLOCKED_SPEED_IPS || remaining <= Math.max(MIN_REMAINING_IN, nearEndIn)) {
-            slowSinceMs = -1;
-        } else if (slowSinceMs < 0) {
-            slowSinceMs = now;
-        } else if (now - slowSinceMs >= BLOCKED_MS) {
-            reason = String.format(Locale.US, "BLOCKED at (%.1f, %.1f): %.1f in/s for %.0f ms, %.1f in left",
-                    pose.x(), pose.y(), speed, now - slowSinceMs, remaining);
+        double[] moved = movedOverWindow(now, pose);
+        if (moved != null && remaining > Math.max(MIN_REMAINING_IN, nearEndIn)
+                && moved[0] < BLOCKED_MOVE_IN && moved[1] < BLOCKED_TURN_DEG) {
+            reason = String.format(Locale.US,
+                    "BLOCKED at (%.1f, %.1f): moved %.2f in, turned %.1f deg in %.0f ms (%.1f in/s), %.1f in left",
+                    pose.x(), pose.y(), moved[0], moved[1], BLOCKED_MS, speed, remaining);
             return Trip.BLOCKED;
         }
         if (Math.abs(cross) <= PUSHED_IN) {

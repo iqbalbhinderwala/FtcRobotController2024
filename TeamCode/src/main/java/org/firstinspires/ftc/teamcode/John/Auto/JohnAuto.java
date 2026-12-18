@@ -118,10 +118,13 @@ import java.util.function.Supplier;
  * Other robots: every drive goes through PathWatcher. When John is BLOCKED (not moving with path
  * left) or PUSHED off the path, it stops pushing, waits, plans again from where it is and retries;
  * after PathWatcher.RETRIES it gives up and the routine goes on with the next stage. Parking (the
- * partner robot will likely park in the same LOADING ZONE): if the park is blocked, John stays if
- * he is already partly in the LOADING ZONE (that scores), otherwise he tries a spot PARK_ALT_OFFSET_IN
- * shallower (never deeper). He parks on the seam of the zone's end nearer his route, never driving
- * through the zone.
+ * partner robot will likely park in the same LOADING ZONE): he parks on the seam of the zone's end
+ * nearer his route, never driving through the zone, and always comes into it along the red wall,
+ * never square to it (a robot in the zone is met side-on: pushed toward the wall it loses LEAVE).
+ * If the park is blocked, John stays if he is already partly in the LOADING ZONE (that scores);
+ * otherwise, with no retries into the robot, he goes to the other end (an end counts as tried only
+ * when he was blocked on the way to it) and parks PARK_SHALLOW_IN inside it; both ends blocked:
+ * once back to the first one (the robot there may have driven on), with retries; then he holds.
  *
  * Slow stretches (the GARDEN pass, the last park stretch) are PathWatcher.creep: a capped-speed
  * Pedro path never got John moving (r0109 / r0111: its coast feedforward is below the static
@@ -295,7 +298,10 @@ public class JohnAuto extends LinearOpMode {
      * The drive to the park approach is blocked: drive at once to the LOADING ZONE's other end, no
      * retry of the same way (match 4, r1173: the far-end approach was in F1, where the partner had
      * parked; two retries into it and Auto ended unparked). A robot parked next to the zone can only
-     * be at one end. The other end's approach gets the usual retries.
+     * be at one end. 2026-12-18: an end counts as tried only when John was blocked on the way to it
+     * (Interleague Q3, r3849: the lane toward the Game Setup end set "other end tried" at the start,
+     * so the block there ended the park); no retries into a robot while an end is left to try; both
+     * blocked: once back to the first end with retries (a robot there may have driven on).
      */
     public static boolean PARK_OTHER_END_IF_BLOCKED = true;
     /**
@@ -320,19 +326,34 @@ public class JohnAuto extends LinearOpMode {
     public static double PARK_DASH_OVERLAP_IN = 3.0;
     public static double PARK_DASH_IPS = 30.0;
     /**
+     * No dash (it drives straight at the zone, maybe square to the wall) when a robot blocked John
+     * this close to the dash spot: it would push that robot, maybe into the wall (its LEAVE).
+     */
+    public static double PARK_DASH_SKIP_NEAR_BLOCK_IN = 24.0;
+    /**
      * The way to the other end (red frame; a partner is parked somewhere at the first end, maybe
      * half in the zone, e.g. on the F2 / F1 seam): back off PARK_BACKOFF_IN straight out from the
      * wall (not back along his way: pinned at an angle, that kept a corner on a robot on the seam
-     * in the simulation), then along a lane below the parking strip, turned to the park heading, to the other
-     * end's park X, and only there into the zone. The lane: John's center PARK_LANE_OFF_ZONE_IN out
-     * from the zone's line (an 18" robot against the wall sticks 6.4" out of the 11.6" zone, John's
-     * half width 8.6", 2" between). Not straight across: from match 4's shot-2 spot that line runs
-     * through a robot on the F2 / F1 seam (simulation, 2026-11-19).
+     * in the simulation), then along a lane below the parking strip, turned to the park heading, to
+     * that end's approach OUTSIDE the zone (PARK_APPROACH_OUT_IN beyond the park X), down to the wall
+     * there, then along the wall into the zone (parkFinish). Not down into the zone at the park X:
+     * Interleague Q3 (r3849) came down square to the wall onto a partner parked there and pushed it
+     * toward the wall for 3.6 s (a robot touching the wall at the end of AUTO loses LEAVE). The lane:
+     * John's center PARK_LANE_OFF_ZONE_IN out from the zone's line (an 18" robot against the wall
+     * sticks 6.4" out of the 11.6" zone, John's half width 8.6", 2" between). Not straight across:
+     * from match 4's shot-2 spot that line runs through a robot on the F2 / F1 seam (simulation,
+     * 2026-11-19).
      */
     public static double PARK_BACKOFF_IN = 3.0;
     public static double PARK_LANE_OFF_ZONE_IN = 17.0;
-    /** The lane ends this far out from the park spot; from there into the zone (the shortcut below then creeps in). */
-    public static double PARK_LANE_RISE_STOP_IN = 4.0;
+    /**
+     * At the second end (the first was blocked): park this far inside the zone, not on the seam
+     * (8.5"), leaving 20" of the 24" zone to the robot that blocked (it may reach toward this end).
+     * Simulation of Interleague Q3 (park_whatif.py, 2026-12-18): clears a partner 6" into the zone by 2".
+     */
+    public static double PARK_SHALLOW_IN = 4.0;
+    /** The far end's approach keeps John this far off the far wall. */
+    public static double PARK_SIDE_WALL_GAP_IN = 2.0;
     /**
      * On the way to a park approach (outside the LOADING ZONE), John already overlaps the zone by
      * this much both ways: he leaves the approach out and drives straight from there to the park
@@ -352,17 +373,23 @@ public class JohnAuto extends LinearOpMode {
      * Before the last park stretch: just off the red wall, this far outside the seam John parks on, at
      * the park heading; the drive there goes around the HIVE frame (ShootingZone.route). The last
      * stretch then slides along the wall onto the seam, so a robot in the way is pushed along the
-     * wall, not into it.
+     * wall, not into it. 18": the drop to the wall must miss a robot that reaches out of the zone (day 2
+     * M5, r1176: one reached 8" out, to X -16; at 12" the drop pushed it into the red wall); park_whatif
+     * sweep 2026-12-18: +0.2 to +1.8 s over 12".
      */
-    public static double PARK_APPROACH_OUT_IN = 12.0;
+    public static double PARK_APPROACH_OUT_IN = 18.0;
     /**
      * Parked, the camera wall stays this far off the red wall: John must not touch the wall when
      * parked, with room for odometry error, and it clears a ball lying against the wall (2.8"; r0186
      * was stopped by one). The zone is 11.6" deep, so about 8.6" of John stays inside.
      */
     public static double PARK_WALL_GAP_IN = 3.0;
-    /** The approach is this far off the park line (away from the wall), the rest is along the wall. */
-    public static double PARK_APPROACH_OFF_WALL_IN = 1.0;
+    /**
+     * The approach is this far off the park line (away from the wall), the rest is along the wall. 0: the
+     * last stretch is level, so a robot pushed along it keeps its gap to the wall (at 1" it drifted 0.9"
+     * toward it over the stretch); John still stays PARK_WALL_GAP_IN off the wall.
+     */
+    public static double PARK_APPROACH_OFF_WALL_IN = 0.0;
 
     // ---- Start position from the camera ----
     public static int START_SAMPLES = 60;
@@ -506,8 +533,10 @@ public class JohnAuto extends LinearOpMode {
     private final java.util.ArrayDeque<double[]> planBHeights = new java.util.ArrayDeque<>();
     private double planBUpS = Double.NaN, planBSettledS = Double.NaN;
     private final TagLocalizer planBFix = new TagLocalizer(START_SAMPLES);
-    /** This park has gone to (or is going to) the other end already: no second switch. */
-    private boolean otherEndTried;
+    /** This park was blocked on the way to the audience / far end (not just routed toward it). */
+    private boolean triedAudienceEnd, triedFarEnd;
+    /** The end this park went to first, and whether it has gone back to it after both were blocked. */
+    private boolean firstParkEndAudience, parkWentBack;
     /** The last volley did all its indexer steps (John holds no balls). */
     private boolean emptied;
     /** A stage did not fit: skip the rest and park. */
@@ -1033,10 +1062,7 @@ public class JohnAuto extends LinearOpMode {
             return PARK_BLOCK_RESERVE_S;
         }
         boolean end = parkFromAudience(red(from));
-        Pose a = parkApproach(end);
-        double laneY = LOADING_ZONE_MAX_Y + PARK_LANE_OFF_ZONE_IN;
-        double length = PARK_BACKOFF_IN + Math.abs(a.y() - laneY) + Math.abs(a.x() - parkX(!end)) + Math.abs(laneY - parkY());
-        return Math.max(PARK_BLOCK_RESERVE_S, PLAN_B_BLOCKED_TRY_S + length / AVG_DRIVE_IPS + PARK_OVERHEAD_S);
+        return Math.max(PARK_BLOCK_RESERVE_S, PLAN_B_BLOCKED_TRY_S + laneParkSeconds(parkApproach(end), !end, parkXShallow(!end)));
     }
 
     /**
@@ -1431,19 +1457,74 @@ public class JohnAuto extends LinearOpMode {
     }
 
     /**
-     * Around the HIVE frame to the LOADING ZONE; the last stretch slow. The way to the nearer end
-     * blocked: the other end at once (PARK_OTHER_END_IF_BLOCKED). The last stretch blocked: stay when
-     * already partly in the LOADING ZONE, else try the other spots along it.
+     * Around the HIVE frame to the LOADING ZONE; the last stretch slow, along the wall. Blocked on the
+     * way (not partly in the zone yet): no retries, the other end (PARK_OTHER_END_IF_BLOCKED, see
+     * parkBlocked). The last stretch blocked: stay when already partly in the LOADING ZONE.
      */
     private Command park() {
         Pose here = red(follower.pose());
         boolean nearer = fromAudienceSide(here);
         boolean fromAudience = parkFromAudience(here);
         logEvent("park end: " + (fromAudience ? "audience" : "far") + " (" + parkEndWhy + ")");
-        otherEndTried = fromAudience != nearer;   // by the lane from the start: no switching back
+        triedAudienceEnd = false;
+        triedFarEnd = false;
+        firstParkEndAudience = fromAudience;
+        parkWentBack = false;
         // Not the nearer end: something is (or the partner parks) at the nearer one; the lane keeps
         // clear of the parking strip there
-        return fromAudience == nearer ? parkAt(fromAudience, PARK_OTHER_END_IF_BLOCKED) : parkOtherEnd(fromAudience);
+        return fromAudience == nearer ? parkAt(fromAudience, PARK_OTHER_END_IF_BLOCKED)
+                : parkOtherEnd(fromAudience, false, PARK_OTHER_END_IF_BLOCKED ? 0 : PathWatcher.RETRIES);
+    }
+
+    private boolean parkEndTried(boolean audience) {
+        return audience ? triedAudienceEnd : triedFarEnd;
+    }
+
+    /** Another end to go to after a block: the untried one, or once back to the first. */
+    private boolean parkHasAnotherEnd(boolean end) {
+        return PARK_OTHER_END_IF_BLOCKED && (!parkEndTried(!end) || !parkWentBack);
+    }
+
+    /**
+     * Blocked (and given up, no pushing) on the way to an end, not partly in the zone: the other end
+     * if it is not tried yet (parked PARK_SHALLOW_IN inside: the robot that blocked may reach toward
+     * it); both tried: once back to the first end, with retries, if that fits the time left; else
+     * hold where he is.
+     */
+    private Command parkBlocked(boolean end) {
+        if (end) {
+            triedAudienceEnd = true;
+        } else {
+            triedFarEnd = true;
+        }
+        Pose red = red(follower.pose());
+        String at = Drawing.format(follower.pose());
+        String name = end ? "audience" : "far", other = end ? "far" : "audience";
+        if (inLoadingZone(red)) {
+            return instant(() -> logEvent("park blocked, but already partly in the LOADING ZONE: staying at " + at));
+        }
+        if (PARK_OTHER_END_IF_BLOCKED && !parkEndTried(!end)) {
+            return sequential(
+                    instant(() -> logEvent("park: blocked on the way to the " + name + " end at " + at
+                            + ", NOT in the LOADING ZONE: the " + other + " end (not tried yet), "
+                            + String.format(Locale.US, "%.0f in inside", PARK_SHALLOW_IN))),
+                    parkOtherEnd(!end, true, 0));
+        }
+        double left = AUTO_S - autoSeconds();
+        double need = laneParkSeconds(red, !end, parkXShallow(!end)) + PARK_MARGIN_S;
+        if (PARK_OTHER_END_IF_BLOCKED && !parkWentBack && left > need) {
+            parkWentBack = true;
+            return sequential(
+                    instant(() -> logEvent(String.format(Locale.US, "park: both ends blocked once, NOT in the LOADING ZONE at "
+                            + "%s; %.1f s left (needs ~%.1f): back to the %s end with retries (the robot there may have "
+                            + "driven on)", at, left, need, other))),
+                    parkOtherEnd(!end, true, PathWatcher.RETRIES));
+        }
+        return instant(() -> {
+            follower.manual(DrivePowers.zero());
+            logEvent(String.format(Locale.US, "park: %s, NOT in the LOADING ZONE at %s, %.1f s left: holding (no pushing)",
+                    PARK_OTHER_END_IF_BLOCKED ? "both ends blocked" : "blocked", at, left));
+        });
     }
 
     private AutoSettings.ParkEnd parkEnd = AutoSettings.ParkEnd.AUTO;
@@ -1472,9 +1553,37 @@ public class JohnAuto extends LinearOpMode {
 
     /** The park approach of one end (red frame). */
     private static Pose parkApproach(boolean fromAudience) {
-        double side = fromAudience ? 1.0 : -1.0;
-        return new Pose(parkX(fromAudience) + side * PARK_APPROACH_OUT_IN, parkY() + PARK_APPROACH_OFF_WALL_IN,
-                Math.toRadians(PARK_HEADING_DEG));
+        return parkApproach(fromAudience, parkX(fromAudience));
+    }
+
+    /**
+     * The approach for a park X (red frame): just off the wall, PARK_APPROACH_OUT_IN outside it (away
+     * from the zone's middle), the far end's kept PARK_SIDE_WALL_GAP_IN off the far wall.
+     */
+    private static Pose parkApproach(boolean fromAudience, double parkX) {
+        double x = fromAudience ? parkX + PARK_APPROACH_OUT_IN
+                : Math.max(parkX - PARK_APPROACH_OUT_IN, -FieldGeometry.WALL + parkHalfAlong() + PARK_SIDE_WALL_GAP_IN);
+        return new Pose(x, parkY() + PARK_APPROACH_OFF_WALL_IN, Math.toRadians(PARK_HEADING_DEG));
+    }
+
+    /** John's half extent along the wall at the park heading. */
+    private static double parkHalfAlong() {
+        double h = Math.toRadians(PARK_HEADING_DEG);
+        return RobotGeometry.LENGTH_IN / 2.0 * Math.abs(Math.cos(h)) + RobotGeometry.WIDTH_IN / 2.0 * Math.abs(Math.sin(h));
+    }
+
+    /** The park X (red frame) PARK_SHALLOW_IN inside the zone at one end (the second end after a block). */
+    private static double parkXShallow(boolean fromAudience) {
+        return fromAudience ? LOADING_ZONE_MAX_X - PARK_SHALLOW_IN + parkHalfAlong()
+                : LOADING_ZONE_MIN_X + PARK_SHALLOW_IN - parkHalfAlong();
+    }
+
+    /** Estimated time (s) from a red-frame pose by the lane to an end's approach, then along the wall to parkX. */
+    private static double laneParkSeconds(Pose red, boolean fromAudience, double parkX) {
+        double laneY = LOADING_ZONE_MAX_Y + PARK_LANE_OFF_ZONE_IN;
+        Pose a = parkApproach(fromAudience, parkX);
+        double length = PARK_BACKOFF_IN + Math.abs(red.y() - laneY) + Math.abs(red.x() - a.x()) + Math.abs(laneY - a.y());
+        return length / AVG_DRIVE_IPS + Math.abs(a.x() - parkX) / PARK_SPEED_IPS + PARK_OVERHEAD_S;
     }
 
     private static double distance(Pose a, Pose b) {
@@ -1483,7 +1592,9 @@ public class JohnAuto extends LinearOpMode {
 
     /**
      * The last resort (PARK_DASH_S before the end, not in the LOADING ZONE): straight to the
-     * nearest spot PARK_DASH_OVERLAP_IN inside it, keeping the heading.
+     * nearest spot PARK_DASH_OVERLAP_IN inside it, keeping the heading; no retries. Not when a robot
+     * blocked John within PARK_DASH_SKIP_NEAR_BLOCK_IN of that spot (Interleague Q3: the dash went
+     * into the same parked robot twice, toward the wall).
      */
     private Command parkDash() {
         Pose red = red(follower.pose());
@@ -1494,10 +1605,19 @@ public class JohnAuto extends LinearOpMode {
                 Math.min(LOADING_ZONE_MAX_X - PARK_DASH_OVERLAP_IN + halfX, red.x()));
         double y = Math.max(RED_WALL_Y + halfY + 0.5, Math.min(LOADING_ZONE_MAX_Y - PARK_DASH_OVERLAP_IN + halfY, red.y()));
         Pose spot = new Pose(x, y, red.heading());
-        logEvent(String.format(Locale.US, "park: %.1f s left, NOT in the LOADING ZONE: straight to (%.1f, %.1f)",
+        Pose trip = watcher.lastTripPose();
+        if (trip != null && distance(red(trip), spot) < PARK_DASH_SKIP_NEAR_BLOCK_IN) {
+            return instant(() -> {
+                follower.manual(DrivePowers.zero());
+                logEvent(String.format(Locale.US, "park: %.1f s left, NOT in the LOADING ZONE: no dash to (%.1f, %.1f), a robot "
+                        + "blocked at %s, %.0f in from it (no pushing)", AUTO_S - autoSeconds(), field(spot).x(), field(spot).y(),
+                        Drawing.format(trip), distance(red(trip), spot)));
+            });
+        }
+        logEvent(String.format(Locale.US, "park: %.1f s left, NOT in the LOADING ZONE: straight to (%.1f, %.1f), no retries",
                 AUTO_S - autoSeconds(), field(spot).x(), field(spot).y()));
         return sequential(
-                watcher.creep("park dash", () -> field(spot), PARK_DASH_IPS),
+                watcher.creep("park dash", () -> field(spot), PARK_DASH_IPS, Double.NaN, PathWatcher.ARRIVE_WITHIN_IN, 0, 0),
                 instant(() -> logEvent((inLoadingZone(red(follower.pose())) ? "parked (dash) at " : "park dash ended NOT in the LOADING ZONE at ")
                         + Drawing.format(follower.pose()))));
     }
@@ -1507,7 +1627,7 @@ public class JohnAuto extends LinearOpMode {
         double heading = Math.toRadians(PARK_HEADING_DEG);
         double side = fromAudience ? 1.0 : -1.0;   // +X: the A4 side, -X: the A6 side
         double parkX = parkX(fromAudience);
-        Pose approach = new Pose(parkX + side * PARK_APPROACH_OUT_IN, parkY() + PARK_APPROACH_OFF_WALL_IN, heading);
+        Pose approach = parkApproach(fromAudience, parkX);   // clamped off the far wall
         Pose parkPose = new Pose(parkX, parkY(), heading);
         logEvent(String.format(Locale.US, "park on the %s seam at (%.1f, %.1f), coming along the wall from the %s side, from %s",
                 fromAudience ? "A4 / A5" : "A5 / A6", parkX, parkY(), fromAudience ? "audience" : "far",
@@ -1522,30 +1642,29 @@ public class JohnAuto extends LinearOpMode {
                                         + ": straight to the park spot")),
                                 parkFinish(parkX, side, parkPose))
                         : watcher.gaveUp() && otherEndIfBlocked && !inLoadingZone(red(follower.pose()))
-                        ? sequential(
-                                instant(() -> {
-                                    otherEndTried = true;
-                                    logEvent("park: the way to the " + (fromAudience ? "audience" : "far")
-                                            + " end is blocked: parking at the other end");
-                                }),
-                                parkOtherEnd(!fromAudience))
+                        ? parkBlocked(fromAudience)
                         : parkFinish(parkX, side, parkPose)));
     }
 
     /**
-     * After the way to one end was blocked: back off out from the wall,
-     * along the lane below the parking strip to the other end's park X, up into the zone; once 4"
-     * in (PARK_STOP_OVERLAP_IN), the last stretch straight to the park spot.
+     * By the lane to one end (Game Setup's end when it is not the nearer one, or the other end after a
+     * block): back off out from the wall, along the lane below the parking strip to that end's approach
+     * OUTSIDE the zone, down to the wall there, then the last stretch along the wall into the zone
+     * (parkFinish). {@code shallow}: park PARK_SHALLOW_IN inside the zone (the second end after a
+     * block), else on the seam. {@code retries} for the lane; given up, not in the zone: parkBlocked.
      */
-    private Command parkOtherEnd(boolean fromAudience) {
+    private Command parkOtherEnd(boolean fromAudience, boolean shallow, int retries) {
         double heading = Math.toRadians(PARK_HEADING_DEG);
         double side = fromAudience ? 1.0 : -1.0;
-        double parkX = parkX(fromAudience);
+        double parkX = shallow ? parkXShallow(fromAudience) : parkX(fromAudience);
         Pose parkPose = new Pose(parkX, parkY(), heading);
+        Pose approach = parkApproach(fromAudience, parkX);
         double laneY = LOADING_ZONE_MAX_Y + PARK_LANE_OFF_ZONE_IN;
         final boolean[] backedOff = {false};
-        logEvent(String.format(Locale.US, "park on the %s seam at (%.1f, %.1f): back off %.0f in, along the lane at Y %.1f, then in",
-                fromAudience ? "A4 / A5" : "A5 / A6", parkX, parkY(), PARK_BACKOFF_IN, laneY));
+        logEvent(String.format(Locale.US, "park at the %s end, X %.1f (%.1f in inside the zone): back off %.0f in, along the "
+                        + "lane at Y %.1f to the approach (%.1f, %.1f) outside the zone, then along the wall; %d retries",
+                fromAudience ? "audience" : "far", parkX, shallow ? PARK_SHALLOW_IN : parkHalfAlong(), PARK_BACKOFF_IN, laneY,
+                approach.x(), approach.y(), retries));
         return sequential(
                 watcher.follow("park: the lane", () -> {
                     // red frame points; the back-off keeps the heading, the next leg turns to the park heading
@@ -1562,14 +1681,16 @@ public class JohnAuto extends LinearOpMode {
                     if (last.y() < laneY - 1.0) {   // nearer the red wall than the lane: out to it first
                         pts.add(new Pose(last.x(), laneY, heading));
                     }
-                    for (Pose q : new Pose[]{new Pose(parkX, laneY, heading), new Pose(parkX, parkY() + PARK_LANE_RISE_STOP_IN, heading)}) {
+                    // to the approach outside the zone's end, then down to the wall there (never square
+                    // to the wall onto the zone: parkFinish slides in along it)
+                    for (Pose q : new Pose[]{new Pose(approach.x(), laneY, heading), approach}) {
                         Pose prev = pts.get(pts.size() - 1);
                         if (Math.hypot(q.x() - prev.x(), q.y() - prev.y()) > 1.0) {   // no tiny legs
                             pts.add(q);
                         }
                     }
-                    if (pts.size() == 1) {   // already at the rise's end: straight in
-                        pts.add(parkPose);
+                    if (pts.size() == 1) {   // already at the approach
+                        pts.add(approach);
                     }
                     Path[] legs = new Path[pts.size() - 1];
                     for (int i = 0; i < legs.length; i++) {
@@ -1578,43 +1699,38 @@ public class JohnAuto extends LinearOpMode {
                                 : i == turnLeg ? line(a, b).linear(a, b) : line(a, b).constant(b);
                     }
                     return legs.length == 1 ? legs[0] : path(legs);
-                }, PathWatcher.RETRIES, null, () -> inLoadingZone(red(follower.pose()), PARK_STOP_OVERLAP_IN)),
+                }, retries, null, () -> inLoadingZone(red(follower.pose()), PARK_STOP_OVERLAP_IN)),
                 lazy(() -> {
                     if (!watcher.gaveUp() || inLoadingZone(red(follower.pose()))) {
                         return parkFinish(parkX, side, parkPose);
                     }
-                    return instant(() -> {
-                        follower.manual(DrivePowers.zero());
-                        logEvent("park: the other end is blocked too, NOT in the LOADING ZONE at " + Drawing.format(follower.pose()));
-                    });
+                    return parkBlocked(fromAudience);
                 }));
     }
 
     /** The last park stretch along the wall, then the blocked-park fallbacks. */
     private Command parkFinish(double parkX, double side, Pose parkPose) {
         boolean fromAudience = side > 0;
-        // 2026-12-07 (plan B: the partner may already be parked on the seam): with the other end still
-        // to try, the last stretch gives up at the first block (a parked robot does not move away; the
-        // retries took ~4 s) and, not in the LOADING ZONE, goes to the other end by the lane
-        boolean otherEndLeft = PARK_OTHER_END_IF_BLOCKED && !otherEndTried;
+        // 2026-12-07 (plan B: the partner may already be parked on the seam): with another end still
+        // to go to, the last stretch gives up at the first block (a parked robot does not move away; the
+        // retries took ~4 s) and, not in the LOADING ZONE, goes there by the lane (parkBlocked)
+        boolean anotherEnd = parkHasAnotherEnd(fromAudience);
         return sequential(
                 watcher.creep("park", () -> field(parkPose), PARK_SPEED_IPS, Double.NaN, PathWatcher.ARRIVE_WITHIN_IN, 0,
-                        otherEndLeft ? 0 : -1),
+                        anotherEnd ? 0 : -1),
                 lazy(() -> {
                     if (!watcher.gaveUp()) {
                         return instant(() -> logEvent("parked at " + Drawing.format(follower.pose())));
                     }
-                    if (otherEndLeft && !inLoadingZone(red(follower.pose()))) {
-                        otherEndTried = true;
-                        return sequential(
-                                instant(() -> logEvent("park: the last stretch to the " + (fromAudience ? "audience" : "far")
-                                        + " end is blocked, NOT in the LOADING ZONE at " + Drawing.format(follower.pose())
-                                        + ": parking at the other end")),
-                                parkOtherEnd(!fromAudience));
+                    if (anotherEnd && !inLoadingZone(red(follower.pose()))) {
+                        return parkBlocked(fromAudience);
                     }
-                    // Only a shallower spot: never deeper into the zone (that pushes the partner out)
+                    // Only a shallower spot (still in the zone): never deeper into it (that pushes the partner out)
                     List<Double> spots = new ArrayList<>();
-                    spots.add(parkX + side * PARK_ALT_OFFSET_IN);
+                    double alt = parkX + side * PARK_ALT_OFFSET_IN;
+                    if (inLoadingZone(new Pose(alt, parkY(), Math.toRadians(PARK_HEADING_DEG)), PARK_OVERLAP_IN + 1.0)) {
+                        spots.add(alt);
+                    }
                     return parkElsewhere(spots);
                 }));
     }
@@ -1717,15 +1833,10 @@ public class JohnAuto extends LinearOpMode {
         Pose red = red(from);
         boolean fromAudience = parkFromAudience(red);
         if (fromAudience != fromAudienceSide(red)) {   // the other end, by the lane (parkOtherEnd)
-            double laneY = LOADING_ZONE_MAX_Y + PARK_LANE_OFF_ZONE_IN;
-            double length = PARK_BACKOFF_IN + Math.abs(red.y() - laneY) + Math.abs(red.x() - parkX(fromAudience))
-                    + Math.abs(laneY - parkY());
-            return length / AVG_DRIVE_IPS + PARK_OVERHEAD_S;
+            return laneParkSeconds(red, fromAudience, parkX(fromAudience));
         }
         double parkX = parkX(fromAudience);
-        double side = fromAudience ? 1.0 : -1.0;
-        Pose approach = field(new Pose(parkX + side * PARK_APPROACH_OUT_IN, parkY() + PARK_APPROACH_OFF_WALL_IN,
-                Math.toRadians(PARK_HEADING_DEG)));
+        Pose approach = field(parkApproach(fromAudience, parkX));
         Pose park = field(new Pose(parkX, parkY(), Math.toRadians(PARK_HEADING_DEG)));
         return routeLength(from, approach) / AVG_DRIVE_IPS
                 + Math.hypot(park.x() - approach.x(), park.y() - approach.y()) / PARK_SPEED_IPS + PARK_OVERHEAD_S;
