@@ -32,6 +32,7 @@ import org.firstinspires.ftc.teamcode.John.Vision.HiveCamera;
 import org.firstinspires.ftc.teamcode.John.Vision.TagLocalizer;
 
 import java.util.ArrayDeque;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -55,7 +56,8 @@ import java.util.Map;
  * set in GAIN_SETS, REPEATS times: "forward" (LEFT to RIGHT and back facing +x, full speed), "strafe" (the
  * same line facing -y as at C1: sideways), "strafe_turn" (the same line turning 180 deg on the way, like
  * Auto's aimed routes), "diagonal" (DIAG_A to DIAG_B and back, beside the HIVE's corner), "spin" (four 90
- * deg turns at HOME one way, four back: the heading controller alone), then OPEN-LOOP runs: fixed power,
+ * deg turns at HOME one way, four back: the heading controller alone), "hold" and "kick" (at HOME, below),
+ * then OPEN-LOOP runs: fixed power,
  * no controller, from LEFT toward RIGHT, forward and sideways. The open-loop runs show the speed-reading
  * noise with nothing reacting to it.
  *
@@ -77,6 +79,18 @@ import java.util.Map;
  * tried 2026-12-03, r3330: it buzzed, 87 power jumps/s forward and 131/s holding against 8 and 22, so
  * it was removed.)
  * A label may come first: "soft: spL2.0 fpL0.45". The current JohnTuning values are not changed.
+ *
+ * HOLD and KICK (2026-12-18; the Hold Test's checks, automated, so every gain set is scored holding as well as
+ * moving): at HOME, after the camera fix. "hold": Pedro holds the pose; after HOLD_SETTLE_S, HOLD_S is scored:
+ * heading error peak to peak, RMS and frequency (deg, Hz: a buzz that does not die out), position RMS / largest
+ * error (in), command wobble per axis (the same measure as the fast stretches) and command sign flips per
+ * second (chatter). "kick": a stand-in for a bump: KICK_POWER (KICK_TURN_POWER for turns) open loop for KICK_MS,
+ * forward, back, left, right, counter-clockwise and clockwise, then straight back to the hold, watched for
+ * KICK_WATCH_S: how far it was knocked (peak), the time until it stays within KICK_SETTLED_IN and
+ * KICK_SETTLED_DEG (return_s; empty if it never does), the overshoot past the spot, the final error, and the
+ * same hold measures over the watch. A robot leaning on John (a steady force) is not covered: that stays
+ * the manual Hold Test. Logged in r<run>_john_shake_hold_<time>.csv (one row per hold / kick); the Driver
+ * Station shows the mean per gain set.
  *
  * CAMERA FIX (2026-12-03: over ~70 full-speed legs the odometry drifted and John crept toward the HIVE,
  * which the fence cannot see): HOME is next to C1, facing the HIVE as at the start, and before every leg
@@ -133,6 +147,18 @@ public class DriveShakeTest extends LinearOpMode {
     public static int FIX_READINGS = 30;
     public static int FIX_MIN_READINGS = 6;
     public static double FIX_MAX_IN = 12;
+    /** "hold" leg: settle, then the scored rest. */
+    public static double HOLD_SETTLE_S = 1.0;
+    public static double HOLD_S = 5.0;
+    /** "kick" leg: the open-loop pulse and the watch after it. */
+    public static double KICK_POWER = 0.5;
+    public static double KICK_TURN_POWER = 0.5;
+    public static double KICK_MS = 150;
+    public static double KICK_WATCH_S = 2.0;
+    public static double KICK_SETTLED_IN = 0.5;
+    public static double KICK_SETTLED_DEG = 1.0;
+    /** Heading crossings smaller than this are not counted for the hold frequency. */
+    public static double HZ_DEADBAND_DEG = 0.05;
 
     // Blue-side waypoints (FTC field coordinates; red = reflected through the field center). C1 (blue) is
     // (-62.4, 12) facing -y; the HIVE is 40 x 50 in at the center; y > 0 is the blue half.
@@ -166,7 +192,9 @@ public class DriveShakeTest extends LinearOpMode {
     private String lastFix = "no camera fix yet";
     private int fixes, fixMisses;
     private double fixMaxIn;
-    private CsvLog log, results;
+    private CsvLog log, results, holdLog;
+    /** This loop's robot-frame command (forward, strafe, turn), from loopOnce. */
+    private final double[] lastCmd = new double[3];
     private VoltageSensor battery;
     private boolean red;
     private Pose start, home;
@@ -176,8 +204,8 @@ public class DriveShakeTest extends LinearOpMode {
     private double capIps;
     private double maxBrakePower = Double.NaN;   // "mbpX": Pedro's maxBrakingPower for this set (NaN = as configured)
     private double brakeScale = 1.0;             // "bsX": both brake coefficients times X (predicted slide longer)
-    private static final String[] ALL_LEGS = {"forward", "strafe", "strafe_turn", "diagonal", "spin", "open_forward",
-            "open_strafe"};
+    private static final String[] ALL_LEGS = {"forward", "strafe", "strafe_turn", "diagonal", "spin", "hold", "kick",
+            "open_forward", "open_strafe"};
     private String[] legs = ALL_LEGS;   // the current set's speed cap for the scored paths (0 = none)
     private final ElapsedTime clock = new ElapsedTime();
 
@@ -196,6 +224,16 @@ public class DriveShakeTest extends LinearOpMode {
     }
 
     private final Map<String, Score> scores = new LinkedHashMap<>();
+
+    /** Per gain set: summed hold / kick scores. */
+    private static final class HoldScore {
+        double headPp, headHz, posRms, flips;
+        int holds;
+        double returnS, overshoot;
+        int kicks, kicksSettled, moveKicks;
+    }
+
+    private final Map<String, HoldScore> holdScores = new LinkedHashMap<>();
     private Wobble current;
     private int stretchNo;
 
@@ -252,6 +290,9 @@ public class DriveShakeTest extends LinearOpMode {
                 + DriveLog.HEADER + ",stretch," + PEDRO_HEADER);
         results = new CsvLog("john_shake_results", "stretch,set,leg,repeat,t_start_s,dur_s,mean_speed,axis,"
                 + "cmd_wobble,speed_wobble,battery_v");   // speed in in/s, or deg/s for axis "turn"
+        holdLog = new CsvLog("john_shake_hold", "t_s,set,leg,repeat,kind,dur_s,head_pp_deg,head_rms_deg,head_hz,"
+                + "pos_rms_in,pos_max_in,cmd_wob_fwd,cmd_wob_strafe,cmd_wob_turn,flips_per_s,peak,return_s,overshoot,"
+                + "final_err,battery_v");   // kick rows: peak / overshoot / final_err in inches, or deg for turn kicks
         fixLog = new CsvLog("john_shake_fix", "t_s,set,next_leg,repeat,odo_x,odo_y,h_deg,cam_x,cam_y,correction_in,"
                 + "readings,frames,y_spread,applied");
         follower.setPose(start);
@@ -314,6 +355,7 @@ public class DriveShakeTest extends LinearOpMode {
         }
         log.close();
         results.close();
+        holdLog.close();
         fixLog.close();
         camera.stop();
         while (opModeIsActive()) {
@@ -397,6 +439,10 @@ public class DriveShakeTest extends LinearOpMode {
                     }
                 }
                 return true;
+            case "hold":
+                return holdLeg(repeat);
+            case "kick":
+                return kickLeg(repeat);
             case "open_forward":
                 // From LEFT, forward: facing +x (blue), toward RIGHT
                 return goTo(top, fwdH) && open(new DrivePowers(OPEN_POWER, 0.0, 0.0), OPEN_FORWARD_MS, repeat);
@@ -406,6 +452,185 @@ public class DriveShakeTest extends LinearOpMode {
             default:
                 return true;
         }
+    }
+
+    /** The "hold" leg at HOME: settle, then score HOLD_S of holding still. */
+    private boolean holdLeg(int repeat) {
+        Pose target = follower.pose();
+        follower.hold(target);
+        if (!watch(target, HOLD_SETTLE_S, null)) return false;
+        List<double[]> buf = new ArrayList<>();
+        double t0 = clock.seconds();
+        if (!watch(target, HOLD_S, buf)) return false;
+        double[] st = holdStats(buf);
+        holdLog.row(t0, setName, leg, repeat, "hold", st[0], st[1], st[2], st[3], st[4], st[5], st[6], st[7], st[8],
+                st[9], null, null, null, null, battery.getVoltage());
+        holdLog.flush();
+        HoldScore hs = holdScores.computeIfAbsent(setName, k -> new HoldScore());
+        hs.headPp += st[1];
+        hs.headHz += st[3];
+        hs.posRms += st[4];
+        hs.flips += st[9];
+        hs.holds++;
+        return true;
+    }
+
+    /** The "kick" leg at HOME: six open-loop pulses (forward, back, left, right, ccw, cw), each back to the hold. */
+    private boolean kickLeg(int repeat) {
+        Pose target = follower.pose();
+        String[] kinds = {"fwd+", "fwd-", "left+", "left-", "turn+", "turn-"};
+        for (String kind : kinds) {
+            follower.hold(target);
+            if (!watch(target, 0.5, null)) return false;
+            int sign = kind.endsWith("+") ? 1 : -1;
+            int axis = kind.startsWith("fwd") ? 0 : kind.startsWith("left") ? 1 : 2;
+            DrivePowers pulse = axis == 0 ? new DrivePowers(KICK_POWER * sign, 0.0, 0.0)
+                    : axis == 1 ? new DrivePowers(0.0, KICK_POWER * sign, 0.0) : new DrivePowers(0.0, 0.0, KICK_TURN_POWER * sign);
+            List<double[]> buf = new ArrayList<>();
+            double t0 = clock.seconds();
+            ElapsedTime t = new ElapsedTime();
+            while (opModeIsActive() && t.milliseconds() < KICK_MS) {
+                follower.manual(pulse);
+                loopOnce();
+                sample(buf, target);
+                if (outside || !watchdog.ok()) {
+                    follower.manual(DrivePowers.zero());
+                    return false;
+                }
+            }
+            double tEnd = clock.seconds();
+            follower.hold(target);
+            List<double[]> after = new ArrayList<>();
+            if (!watch(target, KICK_WATCH_S, after)) return false;
+            buf.addAll(after);
+            // Displacement in the kick's direction: inches (forward / left) or degrees (turn)
+            int col = axis == 0 ? 2 : axis == 1 ? 3 : 1;
+            double peak = 0, tPeak = t0;
+            for (double[] r : buf) {
+                if (r[col] * sign > peak) {
+                    peak = r[col] * sign;
+                    tPeak = r[0];
+                }
+            }
+            double overshoot = 0, lastOut = Double.NaN;
+            for (double[] r : buf) {
+                if (r[0] > tPeak) overshoot = Math.max(overshoot, -r[col] * sign);
+                if (r[0] >= tEnd && (Math.hypot(r[2], r[3]) > KICK_SETTLED_IN || Math.abs(r[1]) > KICK_SETTLED_DEG)) {
+                    lastOut = r[0];
+                }
+            }
+            double[] last = buf.get(buf.size() - 1);
+            boolean settled = Double.isNaN(lastOut) || lastOut < last[0];
+            Double returnS = !settled ? null : Double.isNaN(lastOut) ? 0.0 : lastOut - tEnd;
+            double[] st = holdStats(after);
+            holdLog.row(t0, setName, leg, repeat, kind, st[0], st[1], st[2], st[3], st[4], st[5], st[6], st[7], st[8],
+                    st[9], peak, returnS, overshoot, last[col] * sign, battery.getVoltage());
+            holdLog.flush();
+            HoldScore hs = holdScores.computeIfAbsent(setName, k -> new HoldScore());
+            hs.kicks++;
+            if (returnS != null) {
+                hs.kicksSettled++;
+                hs.returnS += returnS;
+            }
+            if (axis != 2) {   // the shown mean overshoot is the forward / left kicks' (in)
+                hs.overshoot += overshoot;
+                hs.moveKicks++;
+            }
+        }
+        follower.hold(target);
+        return true;
+    }
+
+    /** Holds target for s seconds (loop, fence, watchdog), sampling into buf if given. */
+    private boolean watch(Pose target, double s, List<double[]> buf) {
+        ElapsedTime t = new ElapsedTime();
+        while (opModeIsActive() && t.seconds() < s) {
+            loopOnce();
+            if (buf != null) sample(buf, target);
+            if (outside || !watchdog.ok() || gamepad1.bWasPressed()) {
+                follower.manual(DrivePowers.zero());
+                return false;
+            }
+        }
+        return opModeIsActive();
+    }
+
+    /** {t s, heading error deg, forward error in, left error in (target's frame), command fwd, strafe, turn}. */
+    private void sample(List<double[]> buf, Pose target) {
+        Pose p = follower.pose();
+        double th = target.heading();
+        double eh = Math.toDegrees(Math.atan2(Math.sin(p.heading() - th), Math.cos(p.heading() - th)));
+        double dx = p.x() - target.x(), dy = p.y() - target.y();
+        buf.add(new double[]{clock.seconds(), eh, dx * Math.cos(th) + dy * Math.sin(th), -dx * Math.sin(th) + dy * Math.cos(th),
+                lastCmd[0], lastCmd[1], lastCmd[2]});
+    }
+
+    /**
+     * {duration s, heading p-p deg, heading RMS deg (around its mean), heading Hz (mean crossings / 2 / s),
+     * position RMS in (around its mean), largest position error in, command wobble fwd / strafe / turn (RMS
+     * minus the WOBBLE_WINDOW_MS trailing mean), command sign flips per second (all three axes, |c| > 0.01)}.
+     */
+    private double[] holdStats(List<double[]> b) {
+        double[] out = new double[10];
+        java.util.Arrays.fill(out, Double.NaN);
+        int n = b.size();
+        if (n < 5) return out;
+        double dur = b.get(n - 1)[0] - b.get(0)[0];
+        double mh = 0, mf = 0, ml = 0, hMin = Double.MAX_VALUE, hMax = -Double.MAX_VALUE, posMax = 0;
+        for (double[] r : b) {
+            mh += r[1];
+            mf += r[2];
+            ml += r[3];
+            hMin = Math.min(hMin, r[1]);
+            hMax = Math.max(hMax, r[1]);
+            posMax = Math.max(posMax, Math.hypot(r[2], r[3]));
+        }
+        mh /= n;
+        mf /= n;
+        ml /= n;
+        double hVar = 0, pVar = 0;
+        int crossings = 0, lastSign = 0;
+        for (double[] r : b) {
+            double d = r[1] - mh;
+            hVar += d * d;
+            pVar += (r[2] - mf) * (r[2] - mf) + (r[3] - ml) * (r[3] - ml);
+            if (Math.abs(d) > HZ_DEADBAND_DEG) {
+                int sg = d > 0 ? 1 : -1;
+                if (lastSign != 0 && sg != lastSign) crossings++;
+                lastSign = sg;
+            }
+        }
+        out[0] = dur;
+        out[1] = hMax - hMin;
+        out[2] = Math.sqrt(hVar / n);
+        out[3] = dur > 0 ? crossings / 2.0 / dur : Double.NaN;
+        out[4] = Math.sqrt(pVar / n);
+        out[5] = posMax;
+        int flips = 0;
+        for (int axis = 0; axis < 3; axis++) {
+            int col = 4 + axis;
+            double sum2 = 0;
+            int lastS = 0;
+            for (int i = 0; i < n; i++) {
+                double tMs = b.get(i)[0] * 1000.0, m = 0;
+                int k = 0;
+                for (int j = i; j >= 0 && tMs - b.get(j)[0] * 1000.0 <= WOBBLE_WINDOW_MS; j--) {
+                    m += b.get(j)[col];
+                    k++;
+                }
+                double c = b.get(i)[col];
+                double d = c - m / k;
+                sum2 += d * d;
+                if (Math.abs(c) > 0.01) {
+                    int sg = c > 0 ? 1 : -1;
+                    if (lastS != 0 && sg != lastS) flips++;
+                    lastS = sg;
+                }
+            }
+            out[6 + axis] = Math.sqrt(sum2 / n);
+        }
+        out[9] = dur > 0 ? flips / dur : Double.NaN;
+        return out;
     }
 
     /** Slowly to p (around the HIVE), then turn to heading h and settle. */
@@ -645,6 +870,9 @@ public class DriveShakeTest extends LinearOpMode {
         double vFwd = vx * Math.cos(h) + vy * Math.sin(h), vLeft = -vx * Math.sin(h) + vy * Math.cos(h);
         double fl = num(drv[0]), fr = num(drv[1]), bl = num(drv[2]), br = num(drv[3]);
         double cFwd = (fl + fr + bl + br) / 4.0, cStrafe = (-fl + fr + bl - br) / 4.0, cTurn = (-fl + fr - bl + br) / 4.0;
+        lastCmd[0] = cFwd;
+        lastCmd[1] = cStrafe;
+        lastCmd[2] = cTurn;
         double turnDps = num(pods[4]);
         boolean spinLeg = leg.equals("spin");
         double speed = Math.hypot(vx, vy);
@@ -731,6 +959,18 @@ public class DriveShakeTest extends LinearOpMode {
             Score s = e.getValue();
             telemetry.addLine(String.format(Locale.US, "%s: %.3f | %.2f (%d)", e.getKey(), s.cmd / s.stretches,
                     s.vel / s.stretches, s.stretches));
+        }
+        if (!holdScores.isEmpty()) {
+            telemetry.addLine("hold: heading p-p deg, Hz | position RMS in | flips/s;  kick: return s (settled), overshoot in");
+            for (Map.Entry<String, HoldScore> e : holdScores.entrySet()) {
+                HoldScore h = e.getValue();
+                String hold = h.holds == 0 ? "-" : String.format(Locale.US, "%.2f, %.1f | %.2f | %.1f", h.headPp / h.holds,
+                        h.headHz / h.holds, h.posRms / h.holds, h.flips / h.holds);
+                String kick = h.kicks == 0 ? "-" : String.format(Locale.US, "%s (%d/%d), %.2f",
+                        h.kicksSettled == 0 ? "never" : String.format(Locale.US, "%.2f", h.returnS / h.kicksSettled),
+                        h.kicksSettled, h.kicks, h.overshoot / Math.max(1, h.moveKicks));
+                telemetry.addLine(e.getKey() + ": hold " + hold + ";  kick " + kick);
+            }
         }
     }
 
