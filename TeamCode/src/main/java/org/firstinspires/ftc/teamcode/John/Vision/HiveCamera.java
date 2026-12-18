@@ -43,8 +43,8 @@ public class HiveCamera {
     public static double PITCH_DEG = RobotGeometry.CAMERA_PITCH_DEG;
     /** Rotation about the lens axis (clockwise as seen from behind the camera). */
     public static double ROLL_DEG = 0.0;
-    /** Correction for the Limelight's distances (true = measured x scale). */
-    public static double DISTANCE_SCALE = 1.0;
+    /** Correction for the Limelight's distances (true = measured x scale); Vision Survey fit 2026-12-17. */
+    public static double DISTANCE_SCALE = 0.995;
     /** Ignore results older than this (the Limelight stopped sending, or it was paused). */
     public static double MAX_STALENESS_MS = 200;
 

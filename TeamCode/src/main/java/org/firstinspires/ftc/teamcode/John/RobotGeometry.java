@@ -33,12 +33,14 @@ public final class RobotGeometry {
      * Camera (Limelight) lens, robot frame (inches / degrees), measured 2026-10-23: centered between
      * the intakes, 40 mm in from the camera wall, 400 mm above the floor, looking toward the shooter
      * side (across the robot, so aiming the camera aims the shooter) and tilted 39 deg up.
+     * Yaw and pitch from the Vision Survey fit (2026-12-17, r3916; was 90 / 39): checked on TeleOp
+     * r3920, the odometry-vision gap at the standing stops went from a median 2.9" to 0.45".
      */
     public static final double CAMERA_FORWARD_IN = 0.0;
     public static final double CAMERA_LEFT_IN = -(WIDTH_IN / 2.0 - 40.0 / 25.4);   // -7.05
     public static final double CAMERA_HEIGHT_IN = 400.0 / 25.4;                    // 15.75
-    public static final double CAMERA_YAW_DEG = SHOOTER_YAW_DEG;
-    public static final double CAMERA_PITCH_DEG = 39.0;
+    public static final double CAMERA_YAW_DEG = 91.5;
+    public static final double CAMERA_PITCH_DEG = 38.2;
 
     /** Robot heading (radians, field frame) that points the shooter along a field bearing (radians). */
     public static double headingToShoot(double bearingRad) {
