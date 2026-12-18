@@ -238,12 +238,19 @@ public class BrakeCalibration extends LinearOpMode {
         log.close();
     }
 
-    /** The tuner's heading hold: back to the start heading, with the heading brake prediction. */
+    /**
+     * The tuner's heading hold: back to the start heading, with the heading brake prediction. Since
+     * 2026-12-18 the current tuner's symmetric version (as Velocity Calibration): a turn power against the
+     * spin is capped at 0.3 either way, all of it within +-0.5. Before, it was clamped to [-0.3, 1.0] and
+     * halved (the tuner's old code), so it held clockwise much more weakly than counter-clockwise.
+     */
     private static double headingPower(Localizer localizer) {
         double w = localizer.velocity().omega;
         double brakeDist = JohnTuning.HEADING_BRAKE_A * w + JohnTuning.HEADING_BRAKE_B * w * w * Math.signum(w);
-        double error = Angle.normalizeSigned(-localizer.pose().heading()) - brakeDist;
-        return Math.max(-0.3, Math.min(1.0, JohnTuning.HEADING_KP * error)) / 2;
+        double error = Angle.normalizeSigned(Angle.normalizeSigned(-localizer.pose().heading()) - brakeDist);
+        double p = JohnTuning.HEADING_KP * error / 2;
+        if (p * w < 0) p = Math.copySign(Math.min(Math.abs(p), 0.3), p);
+        return Math.max(-0.5, Math.min(0.5, p));
     }
 
     /** The tuner's brake: a tiny power against the motion (at least the heading power), motors floating. */
