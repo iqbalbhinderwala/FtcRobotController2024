@@ -83,6 +83,8 @@ public class PathWatcher {
     private int trips;
     private Pose lastTripPose;
     private boolean gaveUp;
+    /** The last check()'s {inches moved, degrees turned} over BLOCKED_MS, or null if not known yet. */
+    private double[] lastMoved;
 
     public PathWatcher(Follower follower, Consumer<String> log) {
         this.follower = follower;
@@ -94,6 +96,16 @@ public class PathWatcher {
         timer.reset();
         recent.clear();
         offSinceMs = -1;
+        lastMoved = null;
+    }
+
+    /**
+     * True when the last check() found the robot still (moved less than BLOCKED_MOVE_IN, turned less
+     * than BLOCKED_TURN_DEG over BLOCKED_MS) however much of the path is left: also in the last
+     * MIN_REMAINING_IN, which BLOCKED leaves out (a wall or a robot right at the end of the path).
+     */
+    public boolean stalled() {
+        return lastMoved != null && lastMoved[0] < BLOCKED_MOVE_IN && lastMoved[1] < BLOCKED_TURN_DEG;
     }
 
     /**
@@ -134,6 +146,7 @@ public class PathWatcher {
         double remaining = follower.remainingDistance();
 
         double[] moved = movedOverWindow(now, pose);
+        lastMoved = moved;
         if (moved != null && remaining > MIN_REMAINING_IN
                 && moved[0] < BLOCKED_MOVE_IN && moved[1] < BLOCKED_TURN_DEG) {
             reason = String.format(Locale.US,

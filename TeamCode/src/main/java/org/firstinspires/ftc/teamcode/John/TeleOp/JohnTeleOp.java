@@ -1635,7 +1635,25 @@ public class JohnTeleOp extends LinearOpMode {
                     return String.format(Locale.US, "at the shooting spot (%.1f in from %s); %s",
                             Math.hypot(pose.x() - goal.x(), pose.y() - goal.y()), Drawing.format(goal), startAim());
                 }
-                if (watcher.check() != PathWatcher.Trip.NONE) {
+                PathWatcher.Trip trip = watcher.check();
+                // Stopped short of the spot (BLOCKED, or still in the path's last inches, e.g. against a
+                // wall: r4004 pushed 1.5" short until A was let go): shoot from here if in range.
+                boolean stuck = trip == PathWatcher.Trip.BLOCKED
+                        || (trip == PathWatcher.Trip.NONE && follower.following() && watcher.stalled());
+                if (stuck) {
+                    String why = trip == PathWatcher.Trip.BLOCKED ? watcher.reason()
+                            : String.format(Locale.US, "stuck %.1f in short of %s",
+                                    Math.hypot(pose.x() - moveGoal.x(), pose.y() - moveGoal.y()), Drawing.format(moveGoal));
+                    double[] t = zoneTarget();
+                    if (ShootingZone.problem(pose.x(), pose.y(), t[0], t[1], tracker.upAudience(),
+                            ZONE_TOLERANCE_IN, ZONE_TOLERANCE_DEG) == null) {
+                        moveGoal = null;
+                        return why + "; in range here: " + startAim();
+                    }
+                    cancelShot("stopped: " + why);
+                    return shotStatus;
+                }
+                if (trip != PathWatcher.Trip.NONE) {
                     cancelShot("stopped: " + watcher.reason());
                     return shotStatus;
                 }

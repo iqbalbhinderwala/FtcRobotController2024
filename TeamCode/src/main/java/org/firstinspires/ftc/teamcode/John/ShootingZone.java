@@ -49,8 +49,13 @@ public class ShootingZone {
     /** How far inside the zone's edges nearestSpot() aims, so odometry error still lands inside. */
     public static double MARGIN_IN = 2.0;
     public static double MARGIN_DEG = 3.0;
-    /** Gap kept from the walls at the shooting heading. */
-    public static double WALL_MARGIN_IN = 1.0;
+    /**
+     * Gap kept from the walls at the shooting heading. 3" (was 1"; same as JohnAuto.PARK_WALL_GAP_IN):
+     * 2026-12-18 r4004, too close to the CELL near the blue wall, nearestSpot() picked a spot 1.1" from
+     * the wall; with 1.5-3" of odometry error John hit the wall first, pushed 1.5" short of the spot
+     * (under PathWatcher's 3" blocked limit) until A was let go, and an aim there could not turn 2.4 deg.
+     */
+    public static double WALL_MARGIN_IN = 3.0;
     /** How far beyond the minimum distance nearestSpot() looks. */
     public static double SEARCH_DEPTH_IN = 60.0;
     /**
