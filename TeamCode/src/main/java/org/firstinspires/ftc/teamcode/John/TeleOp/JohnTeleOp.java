@@ -185,7 +185,11 @@ public class JohnTeleOp extends LinearOpMode {
     // ---- Driving ----
     /** Testing: drive relative to the robot instead of the field (left stick button picks the forward end). */
     public static boolean ROBOT_CENTRIC = false;
-    public static double DRIVE_SCALE = 1.0;
+    /**
+     * Full stick = this much drive power. 2026-12-18: 1.0 -> 0.9 to go easier on the battery (r4033: 8.35 V
+     * under load; never felt too fast at 1.0).
+     */
+    public static double DRIVE_SCALE = 0.9;
     public static double TURN_SCALE = 0.8;
     public static double STICK_DEADBAND = 0.05;
     /** Telemetry: the short driver view only (false), or also pose, camera, Pinpoint, IMU and controls. */
