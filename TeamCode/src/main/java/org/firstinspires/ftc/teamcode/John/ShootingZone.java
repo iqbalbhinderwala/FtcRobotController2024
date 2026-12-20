@@ -59,13 +59,39 @@ public class ShootingZone {
     /** How far beyond the minimum distance nearestSpot() looks. */
     public static double SEARCH_DEPTH_IN = 60.0;
     /**
-     * The HIVE frame seen from above (both HIVES, X -20 to 20, Y -25 to 25), and the extra room the
-     * robot keeps from it when driving around it.
+     * The HIVE frame's outline seen from above (both HIVES, X -20 to 20, Y -25 to 25), and the extra room the
+     * robot keeps from it when driving around it. At floor level only the two legs are solid (hiveLeg(),
+     * nearHiveLeg()): robots drive under the HIVE along X. The routes (route(), squareRoute()) go around this
+     * outline, or under the HIVE with ROUTE_UNDER_HIVE.
      */
     public static double HIVE_HALF_X = 20.0;
     public static double HIVE_HALF_Y = 25.0;
     /** 4 (was 2): the autonomous clipped a HIVE leg going around it (2026-10-24). */
     public static double HIVE_CLEARANCE_IN = 4.0;
+    /**
+     * The HIVE frame's legs (manual 9.6.1: two triangles, 38.95" deep at the base, 49.46" apart, joined by a
+     * crossbar 44" up): along X from -HIVE_LEG_HALF_X to +HIVE_LEG_HALF_X, at Y = +-HIVE_LEG_Y (their outer
+     * face) and HIVE_LEG_DEPTH_IN toward the middle. The depth is a guess for the tube: measure it.
+     */
+    public static double HIVE_LEG_HALF_X = 38.95 / 2.0;
+    public static double HIVE_LEG_Y = 49.46 / 2.0;
+    public static double HIVE_LEG_DEPTH_IN = 2.0;
+    /**
+     * The two triangles lean inward (49.46" apart at the base, the frame's widest point, narrower at the
+     * top: manual figure 9-8). So from under the HIVE, John's top edge meets a sloping leg before his wheels
+     * meet the base bar: the inside face is taken this much further in. Not needed from outside (the base
+     * bar on the floor is met first). 4.5" = about 0.27" in per inch of height (estimated from the drawing)
+     * at John's ~17" top: measure it (a plumb line from the leg at John's height to the base bar).
+     */
+    public static double HIVE_LEG_LEAN_IN = 4.5;
+    /**
+     * Routes may go under the HIVE (2026-12-20), between its legs along X, when that is shorter than around
+     * it: in on the centerline Y 0 at one end, out at the other (underHive()). Off: around the whole
+     * outline, as before. Clear of the legs by HIVE_CLEARANCE_IN beyond half the robot's diagonal (turning)
+     * or half its longest side (squareRoute()'s square leg through the lane).
+     */
+    public static boolean ROUTE_UNDER_HIVE = true;
+
     /** squareRoute(): no leg shorter than this next to an entry / exit point (see dropShortLegs()). */
     public static double MIN_LEG_IN = 6.0;
     /**
@@ -251,7 +277,7 @@ public class ShootingZone {
      * grown by half the robot's diagonal (it may be turned any way on the way) plus
      * HIVE_CLEARANCE_IN: straight if that is clear,
      * else via one or two corners of that box (the shortest clear way), only corners on our own
-     * half if that works. Includes both ends. Starting inside the grown box (right beside the
+     * half if that works, or under the HIVE when that is shorter (ROUTE_UNDER_HIVE). Includes both ends. Starting inside the grown box (right beside the
      * frame), it drives straight.
      */
     public static List<double[]> route(Pose from, Pose to, boolean red) {
@@ -266,12 +292,75 @@ public class ShootingZone {
         double cx = hx + 1.0;
         double cy = hy + 1.0;
         double ours = red ? -cy : cy;
-        List<double[]> own = shortestVia(a, b, new double[][]{{cx, ours}, {-cx, ours}}, hx, hy);
-        if (own != null) {
-            return aroundFlowers(own);
+        List<double[]> around = shortestVia(a, b, new double[][]{{cx, ours}, {-cx, ours}}, hx, hy);
+        if (around == null) {
+            around = shortestVia(a, b, new double[][]{{cx, cy}, {cx, -cy}, {-cx, cy}, {-cx, -cy}}, hx, hy);
         }
-        List<double[]> any = shortestVia(a, b, new double[][]{{cx, cy}, {cx, -cy}, {-cx, cy}, {-cx, -cy}}, hx, hy);
-        return aroundFlowers(any != null ? any : new ArrayList<>(Arrays.asList(a, b)));
+        // Turning the whole way (TeleOp aims on the move): the lane keeps the diagonal clearance too
+        List<double[]> under = underHive(a, b, grow);
+        if (under != null && (around == null || pathLength(under) < pathLength(around))) {
+            return aroundFlowers(under);
+        }
+        return aroundFlowers(around != null ? around : new ArrayList<>(Arrays.asList(a, b)));
+    }
+
+    /**
+     * The way under the HIVE from a to b (ROUTE_UNDER_HIVE), or null: {a, in, out, b}, in and out on the
+     * centerline Y 0 just past the legs' ends (X +-(HIVE_LEG_HALF_X + half the diagonal + HIVE_CLEARANCE_IN
+     * + 1)), so John may turn anywhere outside the lane. Straight {a, b} when that line already clears the
+     * legs by half the diagonal. Only for a and b beyond opposite ends of the HIVE. The leg from in to out
+     * clears the legs by {@code laneGrow}; the others by half the diagonal + HIVE_CLEARANCE_IN.
+     */
+    private static List<double[]> underHive(double[] a, double[] b, double laneGrow) {
+        if (!ROUTE_UNDER_HIVE) {
+            return null;
+        }
+        double gD = Math.hypot(RobotGeometry.LENGTH_IN, RobotGeometry.WIDTH_IN) / 2.0 + HIVE_CLEARANCE_IN;
+        double ex = HIVE_LEG_HALF_X + gD + 1.0;
+        if (a[0] * b[0] >= 0 || Math.abs(a[0]) < ex || Math.abs(b[0]) < ex) {
+            return null;
+        }
+        boolean straight = true;
+        for (int side = -1; side <= 1; side += 2) {
+            straight &= !hitsBox(a, b, grownLeg(side, gD));
+        }
+        if (straight) {
+            return new ArrayList<>(Arrays.asList(a, b));
+        }
+        double[] in = {Math.signum(a[0]) * ex, 0.0};
+        double[] out = {-in[0], 0.0};
+        for (int side = -1; side <= 1; side += 2) {
+            double[] legD = grownLeg(side, gD), legLane = grownLeg(side, laneGrow);
+            if (insideBox(a, legD) || insideBox(b, legD)
+                    || hitsBox(a, in, legD) || hitsBox(in, out, legLane) || hitsBox(out, b, legD)) {
+                return null;
+            }
+        }
+        return new ArrayList<>(Arrays.asList(a, in, out, b));
+    }
+
+    /** True when the route passes under the HIVE (through its outline between the legs). */
+    public static boolean goesUnderHive(List<double[]> route) {
+        for (int i = 1; i < route.size(); i++) {
+            if (hits(route.get(i - 1), route.get(i), HIVE_LEG_HALF_X, HIVE_LEG_Y)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** hiveLeg() grown by g on every side. */
+    private static double[] grownLeg(int side, double g) {
+        double[] l = hiveLeg(side);
+        return new double[]{l[0] - g, l[1] + g, l[2] - g, l[3] + g};
+    }
+
+    private static double pathLength(List<double[]> pts) {
+        double sum = 0;
+        for (int i = 1; i < pts.size(); i++) {
+            sum += length(pts.get(i - 1), pts.get(i));
+        }
+        return sum;
     }
 
     /**
@@ -370,7 +459,8 @@ public class ShootingZone {
      * enters and leaves the HIVE's side (the strip |x| < the diagonal-grown box when going along X,
      * |y| < it when going along Y) are added, so John turns square before it and turns on (to the end
      * heading, or toward the CELL) only once past the HIVE, not while still beside it. Without the
-     * HIVE in the way, or starting inside the diagonal-grown box: route() with no square legs.
+     * HIVE in the way, or starting inside the diagonal-grown box: route() with no square legs. Under the HIVE
+     * when shorter (ROUTE_UNDER_HIVE): {a, in, out, b}, the lane leg (to out) square.
      */
     public static List<double[]> squareRoute(Pose from, Pose to, boolean red) {
         double gD = Math.hypot(RobotGeometry.LENGTH_IN, RobotGeometry.WIDTH_IN) / 2.0 + HIVE_CLEARANCE_IN;
@@ -401,6 +491,15 @@ public class ShootingZone {
             }
             if (via == null) {
                 via = shortestVia(a, b, new double[][]{{cx, cy}, {cx, -cy}, {-cx, cy}, {-cx, -cy}}, hxS, hyS);
+            }
+            // Under the HIVE when shorter: square through the lane (turned square on the way to it)
+            List<double[]> under = underHive(a, b, gS);
+            if (under != null && (via == null || pathLength(under) < pathLength(via))) {
+                List<double[]> out = new ArrayList<>();
+                for (int i = 0; i < under.size(); i++) {
+                    out.add(new double[]{under.get(i)[0], under.get(i)[1], under.size() == 4 && i == 2 ? 1 : 0});
+                }
+                return aroundFlowers(out);
             }
         }
         List<double[]> out = new ArrayList<>();
@@ -586,5 +685,25 @@ public class ShootingZone {
 
     private static double normalize(double angle) {
         return Math.atan2(Math.sin(angle), Math.cos(angle));
+    }
+
+    /**
+     * One HIVE leg as solid for a robot: {xMin, xMax, yMin, yMax}, side -1 (Y < 0) or +1. Outer face at
+     * HIVE_LEG_Y, inner face HIVE_LEG_DEPTH_IN + HIVE_LEG_LEAN_IN further in (the lean, see there).
+     */
+    public static double[] hiveLeg(int side) {
+        double outer = side * HIVE_LEG_Y, inner = side * (HIVE_LEG_Y - HIVE_LEG_DEPTH_IN - HIVE_LEG_LEAN_IN);
+        return new double[] {-HIVE_LEG_HALF_X, HIVE_LEG_HALF_X, Math.min(inner, outer), Math.max(inner, outer)};
+    }
+
+    /** True when the point (x, y) is within clearIn of either HIVE leg (hiveLeg()). Under the HIVE is fine. */
+    public static boolean nearHiveLeg(double x, double y, double clearIn) {
+        for (int side = -1; side <= 1; side += 2) {
+            double[] l = hiveLeg(side);
+            double dx = Math.max(0.0, Math.max(l[0] - x, x - l[1]));
+            double dy = Math.max(0.0, Math.max(l[2] - y, y - l[3]));
+            if (Math.hypot(dx, dy) < clearIn) return true;
+        }
+        return false;
     }
 }

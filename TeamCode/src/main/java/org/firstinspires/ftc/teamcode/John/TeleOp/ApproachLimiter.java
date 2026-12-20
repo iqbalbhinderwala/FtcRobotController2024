@@ -19,8 +19,17 @@ import java.util.Locale;
  * stops from 16-34 in/s (0.161 v + 0.00085 v^2: 5.6" from 30 in/s). Not the Brake Calibration's
  * (motors floating, 8.2" from 30 in/s forward): cutting the command here brakes the same way as
  * letting go of the stick. Too few sideways stops to fit them apart: the same values for now.
- * Only the part of the command toward the obstacle is cut (to the power for that speed; to zero while
- * faster); along it and away stay as the stick says, and turning is never touched.
+ * Only the part of the command toward the obstacle is cut (to the power for that speed); along it and away
+ * stay as the stick says, and turning is never touched. While faster than allowed it pushes back, away from
+ * the obstacle (BRAKE_*), instead of only cutting to zero (2026-12-20, Friday 12-18 logs: cut to "zero", the
+ * heading / straight hold still left about +-0.03 on the wheels, so the motors did not brake and John slowed
+ * at 50-60 in/s^2 instead of the ~80 the slide fit assumes, arriving 5-10 in/s over the limit).
+ *
+ * The HIVE at floor level is only its frame's two triangular legs (manual 9.6.1: two triangles, 38.95" deep at
+ * the base, 49.46" apart, joined by a crossbar 44" up): robots drive under it between them, along X. Until
+ * 2026-12-20 it was a solid 40" x 50" box, so 73% of the HIVE slowdowns on 12-18 were John driving under it.
+ * The triangles lean inward, so the clearance is not symmetric: from under the HIVE the leg is met further in
+ * (ShootingZone.HIVE_LEG_LEAN_IN) than from outside, where the base bar on the floor is met first.
  *
  * It limits the SPEED, not the force: at contact (gap under CONTACT_IN) and nearly stopped, the stick
  * is not limited, so John can still push (a robot, a wall touch for the wall re-position).
@@ -43,6 +52,13 @@ public class ApproachLimiter {
     public static double HIT_WALL_IPS = 30.0;
     public static double HIT_FLOWER_IPS = 25.0;
     public static double HIT_HIVE_IPS = 20.0;
+    /**
+     * Faster than allowed: push away from the obstacle with BRAKE_KP power per in/s over, at most
+     * BRAKE_MAX_POWER (0 = only cut, as before 2026-12-20). It stops once the speed is down to the allowed
+     * speed, which is never below the HIT speed, so it cannot back John away.
+     */
+    public static double BRAKE_KP = 0.03;
+    public static double BRAKE_MAX_POWER = 0.3;
     /** Odometry error allowance: the obstacle is taken this much nearer. */
     public static double MARGIN_IN = 1.0;
     /** Loop + motor response: the robot keeps going this long before a cut takes effect. */
@@ -93,13 +109,18 @@ public class ApproachLimiter {
                 if (r[2] < tightest) { tightest = r[2]; note("wall", r); }
             }
         }
-        // HIVE frame (both HIVEs, seen from above)
-        double[] r = box(cx, cy, x, y, -ShootingZone.HIVE_HALF_X, ShootingZone.HIVE_HALF_X,
-                -ShootingZone.HIVE_HALF_Y, ShootingZone.HIVE_HALF_Y, h, fieldVel, HIT_HIVE_IPS);
-        if (r != null) {
-            cx = r[0];
-            cy = r[1];
-            if (r[2] < tightest) { tightest = r[2]; note("HIVE", r); }
+        // HIVE frame: its two legs (open between them: robots drive under the HIVE)
+        double[] r;
+        for (int side = -1; side <= 1; side += 2) {
+            // from the outer face of the base bar to the leaning legs at John's top, seen from under the HIVE
+            double[] leg = ShootingZone.hiveLeg(side);
+            r = box(cx, cy, x, y, leg[0], leg[1], leg[2], leg[3],
+                    h, fieldVel, HIT_HIVE_IPS);
+            if (r != null) {
+                cx = r[0];
+                cy = r[1];
+                if (r[2] < tightest) { tightest = r[2]; note("HIVE leg", r); }
+            }
         }
         // FLOWERs: {wall axis (0: X = +-WALL, 1: Y = +-WALL), side, center along the wall}
         for (double[] f : ShootingZone.flowers()) {
@@ -159,7 +180,8 @@ public class ApproachLimiter {
         double allowed = (-a + Math.sqrt(a * a + 4.0 * b * room)) / (2.0 * b);
         double maxPower;
         if (speed > allowed) {
-            maxPower = 0.0;   // too fast: no push toward it (it slows)
+            // too fast: push back, away from it (a power of exactly zero toward it is not enough: see above)
+            maxPower = -Math.min(BRAKE_MAX_POWER, BRAKE_KP * (speed - allowed));
         } else {
             double ipsPerPower = IPS_PER_POWER_FWD * c2 + IPS_PER_POWER_STRAFE * s2;
             maxPower = allowed / ipsPerPower + STRAFE_DEADBAND * s2;

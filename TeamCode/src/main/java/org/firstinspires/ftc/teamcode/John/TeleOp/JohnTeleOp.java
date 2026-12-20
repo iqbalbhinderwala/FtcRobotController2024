@@ -473,8 +473,8 @@ public class JohnTeleOp extends LinearOpMode {
         Pose autoPose = AutoSettings.loadPose(blackboard);
         double autoAgeS = AutoSettings.poseAgeS(blackboard);
         Boolean autoUpAudience = AutoSettings.loadUpAudience(blackboard);
-        // An impossible pose (off the field, or inside the HIVE frame, e.g. the Pinpoint's (0, 0, 0))
-        // is never used
+        // An impossible pose (off the field, or inside the HIVE outline, e.g. the Pinpoint's (0, 0, 0)) is never
+        // used: robots can drive under the HIVE, but an Auto never ends there
         boolean autoPossible = autoPose != null && Math.abs(autoPose.x()) < 72.0 && Math.abs(autoPose.y()) < 72.0
                 && !(Math.abs(autoPose.x()) < ShootingZone.HIVE_HALF_X && Math.abs(autoPose.y()) < ShootingZone.HIVE_HALF_Y);
         boolean autoFresh = autoPossible && autoAgeS <= AUTO_POSE_MAX_AGE_S;
@@ -1569,7 +1569,7 @@ public class JohnTeleOp extends LinearOpMode {
             length += Math.hypot(route.get(i)[0] - route.get(i - 1)[0], route.get(i)[1] - route.get(i - 1)[1]);
         }
         shotStatus = String.format(Locale.US, "%s: driving %.0f in to %s%s", problem, length, Drawing.format(spot),
-                route.size() > 2 ? " around the HIVE" : "");
+                ShootingZone.goesUnderHive(route) ? " under the HIVE" : route.size() > 2 ? " around the HIVE" : "");
         return "move to shoot: " + shotStatus;
     }
 

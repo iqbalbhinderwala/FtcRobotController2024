@@ -136,7 +136,7 @@ public class DriveShakeTest extends LinearOpMode {
     /**
      * Fence (robot center, blue frame): at most SAFE_EDGE_IN from the field center along x or y, y at least
      * MIN_Y_IN (the practice field ends at y = -24, the far edge of the C column: -24 + 9 keeps the whole
-     * robot on it), and out of the HIVE + HIVE_CLEAR_IN.
+     * robot on it), and HIVE_CLEAR_IN from the HIVE legs (ShootingZone.nearHiveLeg(): under the HIVE is fine).
      */
     public static double SAFE_EDGE_IN = 58.0;
     public static double MIN_Y_IN = -15.0;
@@ -880,8 +880,7 @@ public class DriveShakeTest extends LinearOpMode {
 
         // Fence: no walls on the practice field; leaving the safe area cuts the power at once
         double by = red ? -p.y() : p.y();   // blue frame: the blue half is y > 0, the C column y -24 to 0
-        boolean inHive = Math.abs(p.x()) < ShootingZone.HIVE_HALF_X + HIVE_CLEAR_IN
-                && Math.abs(p.y()) < ShootingZone.HIVE_HALF_Y + HIVE_CLEAR_IN;
+        boolean inHive = ShootingZone.nearHiveLeg(p.x(), p.y(), HIVE_CLEAR_IN);   // under it is fine
         if (fenced && !outside && (Math.abs(p.x()) > SAFE_EDGE_IN || Math.abs(p.y()) > SAFE_EDGE_IN
                 || by < MIN_Y_IN || inHive)) {
             outside = true;
