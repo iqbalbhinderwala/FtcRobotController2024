@@ -29,7 +29,9 @@ import java.util.Locale;
  *    (the survey: 0.4" off standing still, 1.3-1.6" on the move).
  *  - Confirmed: the last time a frame agreed with the current up CELL (msSinceConfirmed()).
  *  - Tipping: the up CELL's tags measured TIP_DROP_IN lower than a baseline (its height when a
- *    volley started) in TIP_FRAMES frames in a row: the HIVE has started to tip (tipping()).
+ *    volley started) in TIP_FRAMES frames in a row: the HIVE has started to tip (tipping()). Or
+ *    TIP_LOST_DROP_IN lower in TIP_FRAMES frames in a row and then out of sight: the falling CELL
+ *    leaves the camera's view before it is 3" down.
  *  - The HIVE state: STEADY (one CELL up, the camera keeps it current) or TIPPING (startTip(): the
  *    swing is under way, the other CELL is taken as up and the camera may not change that for
  *    TIP_SWING_MS; then STEADY again). Mid-swing the camera's up / down call is not reliable: a
@@ -48,6 +50,15 @@ public class CellTracker {
     public static int UP_CELL_FRAMES = 3;
     public static double TIP_DROP_IN = 3.0;
     public static int TIP_FRAMES = 2;
+    /**
+     * Tipping also when the up CELL read this much below the baseline in TIP_FRAMES frames in a row and
+     * then went out of sight (no frame for HEIGHT_MAX_AGE_MS); 0 = off. 2026-12-22, r4134 (Tip Detector
+     * Calibration, 6 tips): the camera lost the falling CELL 2.0-2.7" down, before TIP_DROP_IN, so the
+     * 3" rule fired on none. This rule: all 4 tips by shooting, no false alarm (single-frame dips of
+     * 1.5-2.2" with the HIVE still, balls hiding the tags up to 1.9 s). The 2 tips by hand were lost
+     * only 1.1-1.3" down (missed).
+     */
+    public static double TIP_LOST_DROP_IN = 1.5;
     /**
      * How long a tip takes (TIPPING): the camera may not change the up CELL meanwhile (2026-10-31,
      * r0240: 0.06 s after the tipping alarm it switched back, and the last 2 balls went into the
@@ -90,6 +101,8 @@ public class CellTracker {
     private double upHeight = Double.NaN;
     private double upHeightMs = Double.NEGATIVE_INFINITY;
     private int lowFrames;
+    private int sinkFrames;
+    private boolean tipLost;
     private double lastCountedMs = Double.NEGATIVE_INFINITY;
     private String event;
     /**
@@ -275,20 +288,37 @@ public class CellTracker {
 
     /**
      * True once the up CELL has measured TIP_DROP_IN below {@code baseline} (an earlier upHeight())
-     * in TIP_FRAMES camera frames in a row (each frame counted once, however often this is called):
+     * in TIP_FRAMES camera frames in a row (each frame counted once, however often this is called),
+     * or TIP_LOST_DROP_IN below in TIP_FRAMES frames in a row and then not seen for HEIGHT_MAX_AGE_MS:
      * the HIVE is tipping. False without a baseline; tipping(NaN) clears the count.
      */
     public boolean tipping(double baseline) {
         double h = upHeight();
         if (Double.isNaN(baseline)) {
             lowFrames = 0;
+            sinkFrames = 0;
+            tipLost = false;
             return false;
         }
         if (!Double.isNaN(h) && upHeightMs > lastCountedMs) {
             lastCountedMs = upHeightMs;
             lowFrames = h < baseline - TIP_DROP_IN ? lowFrames + 1 : 0;
+            sinkFrames = h < baseline - TIP_LOST_DROP_IN ? sinkFrames + 1 : 0;
         }
-        return lowFrames >= TIP_FRAMES;
+        if (lowFrames >= TIP_FRAMES) {
+            tipLost = false;
+            return true;
+        }
+        tipLost = TIP_LOST_DROP_IN > 0 && Double.isNaN(h) && sinkFrames >= TIP_FRAMES;
+        return tipLost;
+    }
+
+    /** For the log, when tipping() is true: the up CELL's tags now, or that they were lost lower. */
+    public String tipNote() {
+        double h = upHeight();
+        return tipLost || Double.isNaN(h)
+                ? String.format(Locale.US, "tags lost after %.1f in", upHeight)
+                : String.format(Locale.US, "tags at %.1f in", h);
     }
 
     /** Low frames in a row so far (tipping()). */
@@ -407,6 +437,8 @@ public class CellTracker {
         upAudience = audience;
         disagreeFrames = 0;
         lowFrames = 0;
+        sinkFrames = 0;
+        tipLost = false;
     }
 
     /** HIVE tips seen this OpMode (a lower bound: tips while the camera looked away are missed). */

@@ -10,6 +10,7 @@ import com.qualcomm.robotcore.eventloop.opmode.TeleOp;
 import com.qualcomm.robotcore.util.ElapsedTime;
 
 import org.firstinspires.ftc.teamcode.John.Auto.AutoSettings;
+import org.firstinspires.ftc.teamcode.John.Auto.JohnAuto;
 import org.firstinspires.ftc.teamcode.John.Hardware.Shooter;
 import org.firstinspires.ftc.teamcode.John.Pedro.Constants;
 import org.firstinspires.ftc.teamcode.John.Util.CsvLog;
@@ -43,7 +44,8 @@ import java.util.Locale;
  *
  * INIT: B red, X blue HIVE (default from Game Setup). gamepad1:
  *   A        arm a TIP trial / disarm
- *   RB       fire a volley (armed: part of the TIP trial; not armed: a NOISE trial)
+ *   RB       fire a volley (armed: part of the TIP trial; not armed: a NOISE trial); the gate closes
+ *            after JohnAuto.GATE_OPEN_S, as in the Auto
  *   Y        flywheel on/off;  dpad up / down  flywheel target + / - 100 RPM
  *   dpad left  forget the trials;  B  stop the shooter
  * The up CELL follows the camera (CellTracker); the TeleOp / Auto use the same.
@@ -223,12 +225,13 @@ public class TipCalibration extends LinearOpMode {
                     shooter.cancel();   // as a volley does
                     if (trial.kind.equals("TIP")) {
                         tipsSeen++;
-                        event = String.format(Locale.US, "TIP detected %.2f s after the drop started (%.1f in below the baseline)",
-                                Double.isNaN(trial.motionS) ? Double.NaN : now - trial.motionS, trial.baseline - upH);
+                        event = String.format(Locale.US, "TIP detected %.2f s after the drop started (%s, baseline %.1f)",
+                                Double.isNaN(trial.motionS) ? Double.NaN : now - trial.motionS, tracker.tipNote(),
+                                trial.baseline);
                     } else {
                         falseAlarms++;
-                        event = String.format(Locale.US, "FALSE ALARM during the NOISE volley (%.1f in below the baseline)",
-                                trial.baseline - upH);
+                        event = String.format(Locale.US, "FALSE ALARM during the NOISE volley (%s, baseline %.1f)",
+                                tracker.tipNote(), trial.baseline);
                     }
                 }
                 boolean over = trial.kind.equals("NOISE") ? !shooter.firing()
@@ -239,6 +242,14 @@ public class TipCalibration extends LinearOpMode {
                     tracker.tipping(Double.NaN);
                     trial = null;
                 }
+            }
+
+            // GATE (v3): the prong stays open until closed; close it as the Auto does, so each RB is one
+            // volley (2026-12-22, r4134: never closed, the first volley ran 237 s until A)
+            if (shooter.openSeconds() >= JohnAuto.GATE_OPEN_S) {
+                shooter.close();
+                String closed = String.format(Locale.US, "gate closed after %.1f s open", JohnAuto.GATE_OPEN_S);
+                event = event == null ? closed : event + "; " + closed;   // a NOISE trial ends next loop
             }
 
             String shooterEvent = shooter.update();

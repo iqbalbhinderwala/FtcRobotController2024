@@ -447,8 +447,8 @@ public class ShotCalibration extends LinearOpMode {
                         shooter.cancel();
                         tipped = true;
                         tracker.startTip(!shotAudience);
-                        event = String.format(Locale.US, "the HIVE is tipping (tags at %.1f, were %.1f): volley stopped",
-                                tracker.upHeight(), baseline);
+                        event = String.format(Locale.US, "the HIVE is tipping (%s, were %.1f): volley stopped",
+                                tracker.tipNote(), baseline);
                     }
                     if (!gamepad1.a && shooter.firing()) {
                         shooter.cancel();

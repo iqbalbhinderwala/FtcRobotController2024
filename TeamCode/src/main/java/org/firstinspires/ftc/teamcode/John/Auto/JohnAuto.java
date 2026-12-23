@@ -1201,8 +1201,8 @@ public class JohnAuto extends LinearOpMode {
                         left[0] = shooter.stepsLeft();
                         shooter.cancel();
                         tipped[0] = true;
-                        logEvent(String.format(Locale.US, "%s: the %s CELL is tipping (tags at %.1f in, were %.1f): "
-                                + "stop shooting, %d steps left", name, tracker.upCellName(), tracker.upHeight(),
+                        logEvent(String.format(Locale.US, "%s: the %s CELL is tipping (%s, were %.1f): "
+                                + "stop shooting, %d steps left", name, tracker.upCellName(), tracker.tipNote(),
                                 baseline[0], left[0]));
                     }
                 })
