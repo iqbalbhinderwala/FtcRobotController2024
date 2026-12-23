@@ -22,6 +22,11 @@ import java.util.Locale;
  *   win_dh_deg from the robot's heading), err_in its distance from the pose, the step applied
  *   (step_x / step_y / step_h_deg, 0 when none) and result: applied / small (under 0.02 in and no
  *   heading step) / rejected (err over CORRECT_REJECT_IN).
+ * kind = kalman: the Kalman correction (DriftKalman, JohnTeleOp.KALMAN_CORRECTION, 2026-12-20), once per
+ *   step period while it runs: win_n / win_h_n the frames accepted / rejected since the last row, win_x /
+ *   win_y the position it estimates now, win_dh_deg its uncertainty (one sigma, in), err_in how far the pose
+ *   was from the estimate, the step applied (step_h_deg always 0) and result: applied / small / waiting (a
+ *   shot running, or odometry not OK: no step) plus the filter's last frame decision.
  * kind = mount: the camera values in use (JohnCamera), written before the first frame and again
  *   whenever they change (a Dashboard edit), in result as
  *   "fwd=..;left=..;height=..;yaw=..;pitch=..;roll=..;scale=.." (2026-12-18). The tag rows' fwd / left /
@@ -72,6 +77,14 @@ public final class VisionLog {
         log.row(t, "corr", null, null, null, null, null, null, now.x(), now.y(), Math.toDegrees(now.heading()),
                 null, null, null, null, null, 1, 0, null, n, winX, winY, headings,
                 Double.isNaN(dhDeg) ? null : dhDeg, errIn, stepX, stepY, stepHDeg, result);
+    }
+
+    /** One Kalman row (see the class comment). */
+    public void kalman(double t, Pose now, int accepted, int rejected, double estX, double estY, double sigmaIn,
+                       double errIn, double stepX, double stepY, String result) {
+        log.row(t, "kalman", null, null, null, null, null, null, now.x(), now.y(), Math.toDegrees(now.heading()),
+                null, null, null, null, null, 1, 0, null, accepted, estX, estY, rejected, sigmaIn, errIn,
+                stepX, stepY, 0.0, result);
     }
 
     /** A mount row if the camera values differ from the last ones written (7 compares per frame; formats only on a change). */

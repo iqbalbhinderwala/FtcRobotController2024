@@ -43,6 +43,7 @@ import org.firstinspires.ftc.teamcode.John.Util.VisionLog;
 import org.firstinspires.ftc.teamcode.John.Util.HubReads;
 import org.firstinspires.ftc.teamcode.John.Util.LoopProfiler;
 import org.firstinspires.ftc.teamcode.John.Vision.CellTracker;
+import org.firstinspires.ftc.teamcode.John.Vision.DriftKalman;
 import org.firstinspires.ftc.teamcode.John.Vision.HiveCamera;
 import org.firstinspires.ftc.teamcode.John.Vision.HiveTags;
 import org.firstinspires.ftc.teamcode.John.Vision.TagLocalizer;
@@ -121,7 +122,9 @@ import java.util.Locale;
  * CORRECT_MAX_STEP_IN (the tags are noisy: small steps, a median); more than CORRECT_REJECT_IN off
  * is ignored. The heading only beyond CORRECT_HEADING_DEADBAND_DEG, by HEADING_GAIN, at most
  * HEADING_MAX_STEP_DEG per step. Not while a shot runs. Start: back to ODOMETRY mode (the
- * corrections stop; the pose stays where it is).
+ * corrections stop; the pose stays where it is). With KALMAN_CORRECTION (on since 2026-12-20) the
+ * correction is DriftKalman instead: every frame, also while driving, against the pose when it was taken;
+ * position only; steps of at most 0.5 in every 300 ms, also while driving, not during a shot.
  *
  * (Earlier description, for the wall part:)
  * RE-LOCALIZE (Back held RELOCALIZE_MS, standing still, the HIVE in view; letting go early cancels):
@@ -302,6 +305,16 @@ public class JohnTeleOp extends LinearOpMode {
 
     // ---- Vision correction (after the first re-position) ----
     public static boolean AUTO_CORRECT_FROM_START = false;
+    /**
+     * The correction as a Kalman filter on the odometry drift (DriftKalman, 2026-12-20; VISION_FUSION.md F4)
+     * instead of the window median below: frames while driving too (against the pose when they were taken),
+     * weighted by range and speed, far-off frames rejected, nothing followed while a HIVE is disturbed, the
+     * position only (the heading is never changed). Best offline on both recorded days (arrival 0.50 / 1.51 in
+     * vs 0.62-1.73 / 1.75-3.67, 12-17 and 12-18). It steps while driving too, at most
+     * DriftKalman.APPLY_MAX_IN every DriftKalman.APPLY_PERIOD_MS, not during a shot. False: the window median
+     * (CORRECT_*), as before.
+     */
+    public static boolean KALMAN_CORRECTION = true;
     public static double CORRECT_PERIOD_MS = 300;
     public static double CORRECT_WINDOW_MS = 1500;
     public static int CORRECT_MIN_SAMPLES = 5;
@@ -685,6 +698,8 @@ public class JohnTeleOp extends LinearOpMode {
         List<Pose> relocalizeVision = new ArrayList<>();
         java.util.TreeSet<Integer> relocalizeIds = new java.util.TreeSet<>();   // tag IDs seen, for the log
         boolean autoCorrect = AUTO_CORRECT_FROM_START;
+        DriftKalman kalman = new DriftKalman();   // KALMAN_CORRECTION: reset whenever the correction starts
+        kalman.reset();
         ArrayDeque<double[]> correctWindow = new ArrayDeque<>();   // {ms, x, y, heading or NaN}
         ElapsedTime correctTimer = new ElapsedTime();
         double lastRejectLogMs = -1e9;
@@ -863,6 +878,9 @@ public class JohnTeleOp extends LinearOpMode {
                     : tracker.update(frame, follower);
             vlog.frame(clock.seconds(), frame, pose, follower.velocity(), tracker.still(), usable, autoCorrect,
                     relocalizing, shot.name());
+            if (KALMAN_CORRECTION && autoCorrect && !lost && !relocalizing && watchdog.ok()) {
+                kalman.update(clock.seconds(), pose, follower.velocity(), tracker.still(), frame);
+            }
             if (usable && relocalizing && !lost) {
                 relocalizer.add(frame, pose.heading());
                 relocalizeWalls.add(frame);
@@ -1076,6 +1094,7 @@ public class JohnTeleOp extends LinearOpMode {
                         fallback.alignTo(fixed.heading());
                         autoCorrect = true;
                         correctWindow.clear();
+                        kalman.reset();
                         startUnknown = false;
                         event = String.format(Locale.US, "re-positioned (%s, %d frames): %s -> %s; vision correction on",
                                 how, relocalizeVision.size(), Drawing.format(before), Drawing.format(fixed))
@@ -1088,7 +1107,32 @@ public class JohnTeleOp extends LinearOpMode {
             }
 
             // ---- Vision correction: small steps toward the median of the recent tag positions ----
-            if (autoCorrect && !lost && watchdog.ok() && !relocalizing && shot == Shot.IDLE && tracker.still()
+            if (KALMAN_CORRECTION && autoCorrect && !lost && !relocalizing
+                    && correctTimer.milliseconds() >= DriftKalman.APPLY_PERIOD_MS) {
+                // ---- (or) the Kalman correction: a step toward its estimate, also while driving ----
+                correctTimer.reset();
+                Pose now = follower.pose();
+                double[] est = kalman.estimate(now);
+                double before = kalman.remainingIn();
+                int[] counts = kalman.takeCounts();
+                double[] st = watchdog.ok() && shot == Shot.IDLE ? kalman.step() : null;
+                String result = st != null ? "applied" : watchdog.ok() && shot == Shot.IDLE ? "small" : "waiting";
+                vlog.kalman(clock.seconds(), now, counts[0], counts[1], est[0], est[1], kalman.sigmaIn(), before,
+                        st == null ? 0.0 : st[0], st == null ? 0.0 : st[1], result + "; " + kalman.lastResult());
+                if (st != null) {
+                    follower.setPose(new Pose(now.x() + st[0], now.y() + st[1], now.heading()));
+                    watchdog.poseSet();
+                    if (velPose != null) {   // the step is not a speed (STRAIGHT HOLD, approach limit)
+                        velPose = new Pose(velPose.x() + st[0], velPose.y() + st[1], velPose.heading());
+                    }
+                    if (stickFwd == 0.0 && stickLeft == 0.0 && stickTurn == 0.0) {
+                        follower.manual(DrivePowers.zero());   // re-hold at the corrected pose
+                    }
+                    correctedIn += Math.hypot(st[0], st[1]);
+                }
+            }
+            if (!KALMAN_CORRECTION && autoCorrect && !lost && watchdog.ok() && !relocalizing && shot == Shot.IDLE
+                    && tracker.still()
                     && correctTimer.milliseconds() >= CORRECT_PERIOD_MS && correctWindow.size() >= CORRECT_MIN_SAMPLES) {
                 correctTimer.reset();
                 List<Double> xs = new ArrayList<>(), ys = new ArrayList<>(), hs = new ArrayList<>();
@@ -1387,7 +1431,8 @@ public class JohnTeleOp extends LinearOpMode {
                 telemetry.addData("Drive", "ROBOT-centric, fwd = intake " + (forwardIsB ? "B" : "A"));
             }
             if (autoCorrect) {
-                telemetry.addData("Position", "VISION-CORRECTED (Start: off)");
+                telemetry.addData("Position", KALMAN_CORRECTION ? "VISION-CORRECTED, Kalman (Start: off)"
+                        : "VISION-CORRECTED (Start: off)");
             }
             if (relocalizing) {
                 telemetry.addData("Re-positioning", "%d readings", relocalizer.count());
@@ -1400,7 +1445,12 @@ public class JohnTeleOp extends LinearOpMode {
                 telemetry.addData("Target", "(%.1f, %.1f) %s", target[0], target[1], tracker.source());
                 telemetry.addData("Shooter", shooter.status());
                 if (autoCorrect) {
-                    telemetry.addData("Corrected", "%.1f in, %d samples", correctedIn, correctWindow.size());
+                    if (KALMAN_CORRECTION) {
+                        telemetry.addData("Corrected", "%.1f in (Kalman: +-%.1f in, %.1f in to go; %s)", correctedIn,
+                                kalman.sigmaIn(), kalman.remainingIn(), kalman.lastResult());
+                    } else {
+                        telemetry.addData("Corrected", "%.1f in, %d samples", correctedIn, correctWindow.size());
+                    }
                 }
                 if (relocalizing) {
                     telemetry.addData("Re-position", "%d vision poses; %s", relocalizeVision.size(),
