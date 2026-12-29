@@ -2,46 +2,88 @@ package org.firstinspires.ftc.teamcode.John.Hardware;
 
 import com.acmerobotics.dashboard.config.Config;
 import com.qualcomm.robotcore.hardware.HardwareMap;
-import com.qualcomm.robotcore.hardware.LED;
+import com.qualcomm.robotcore.hardware.Servo;
 
 /**
- * John's two REV Digital LED Indicators (the part Vex used), on the Control Hub's digital ports: LED 1
- * on 0-1 ("led0", "led1"), LED 2 on 2-3 ("led2", "led3"). Each indicator has a red and a green
- * channel on its two ports; both on is amber. Which port of a pair is red: LOWER_PORT_IS_RED, to be
- * checked with [John] Defender Calibration's LED test.
+ * John's status light (2026-12-28): one goBILDA RGB Indicator Light (PWM controlled, 3118-0808-0002) on a
+ * Control Hub servo port ("light", port 0, configured as a Servo). The pulse width picks the color, so the
+ * light is driven like a servo: each color is a servo position. It replaces the two REV Digital LED Indicators
+ * (led0-led3) John had before.
+ *
+ * The positions are goBILDA's published values for the SDK's default servo range; each one is tunable here
+ * (FTC Dashboard, JohnStatusLights) and can be checked with [John] Defender Calibration's light mode (Back),
+ * which steps through the colors and the raw position.
  */
 @Config("JohnStatusLights")
 public class StatusLights {
 
-    public enum Color { OFF, RED, GREEN, AMBER }
+    public static String NAME = "light";
 
-    /** True if the lower port of each pair (0, 2) lights red, the higher (1, 3) green. */
-    public static boolean LOWER_PORT_IS_RED = true;
+    public static double OFF_POS = 0.0;
+    public static double RED_POS = 0.279;
+    public static double ORANGE_POS = 0.333;
+    public static double YELLOW_POS = 0.388;
+    public static double SAGE_POS = 0.444;
+    public static double GREEN_POS = 0.500;
+    public static double AZURE_POS = 0.555;
+    public static double BLUE_POS = 0.611;
+    public static double INDIGO_POS = 0.666;
+    public static double VIOLET_POS = 0.722;
+    public static double WHITE_POS = 1.0;
 
-    private final LED[] channels = new LED[4];
+    public enum Color { OFF, RED, ORANGE, YELLOW, SAGE, GREEN, AZURE, BLUE, INDIGO, VIOLET, WHITE }
+
+    private final Servo light;
+    private double lastPos = Double.NaN;
+    private Color color = Color.OFF;
 
     public StatusLights(HardwareMap hardwareMap) {
-        for (int i = 0; i < 4; i++) {
-            channels[i] = hardwareMap.get(LED.class, "led" + i);
-        }
+        light = hardwareMap.get(Servo.class, NAME);
     }
 
-    /** {@code light} 1 or 2. */
-    public void set(int light, Color color) {
-        int lower = light == 1 ? 0 : 2;
-        boolean red = color == Color.RED || color == Color.AMBER;
-        boolean green = color == Color.GREEN || color == Color.AMBER;
-        channels[lower].enable(LOWER_PORT_IS_RED ? red : green);
-        channels[lower + 1].enable(LOWER_PORT_IS_RED ? green : red);
+    public void set(Color c) {
+        color = c;
+        write(position(c));
     }
 
-    /** One raw channel (port 0..3), for testing. */
-    public void channel(int port, boolean on) {
-        channels[port].enable(on);
+    public Color color() {
+        return color;
+    }
+
+    /** A raw servo position (0-1), for finding the colors. */
+    public void setPosition(double pos) {
+        write(Math.max(0.0, Math.min(1.0, pos)));
+    }
+
+    public double position() {
+        return lastPos;
     }
 
     public void off() {
-        set(1, Color.OFF);
-        set(2, Color.OFF);
+        set(Color.OFF);
+    }
+
+    public static double position(Color c) {
+        switch (c) {
+            case RED: return RED_POS;
+            case ORANGE: return ORANGE_POS;
+            case YELLOW: return YELLOW_POS;
+            case SAGE: return SAGE_POS;
+            case GREEN: return GREEN_POS;
+            case AZURE: return AZURE_POS;
+            case BLUE: return BLUE_POS;
+            case INDIGO: return INDIGO_POS;
+            case VIOLET: return VIOLET_POS;
+            case WHITE: return WHITE_POS;
+            default: return OFF_POS;
+        }
+    }
+
+    /** Only writes on a change (a servo write is a hub command every loop otherwise). */
+    private void write(double pos) {
+        if (pos != lastPos) {
+            light.setPosition(pos);
+            lastPos = pos;
+        }
     }
 }

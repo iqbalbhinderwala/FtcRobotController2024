@@ -121,8 +121,9 @@ public class HardwareCheck extends LinearOpMode {
                         + "New belt: rerun Flywheel Calibration either way."));
         steps.add(new Step("Defender", "RT: the brace toggles between stowed (folded in) and deployed (folded out).",
                 "Wrong ends: recalibrate in Defender Calibration. No motion: servo port / config."));
-        steps.add(new Step("LEDs", "RT: cycles LED 1 then LED 2 through red, green, amber, off. Colors match the screen.",
-                "Red and green swapped: flip JohnStatusLights.LOWER_PORT_IS_RED. Wrong LED lit: digital ports."));
+        steps.add(new Step("Light", "RT: the status light steps through its colors (red, orange, ... white, off). Each matches the screen.",
+                "Dark: servo port 0 / config \"light\" (a Servo). Colors off by one or wrong: the positions in JohnStatusLights "
+                        + "(Defender Calibration, light mode)."));
         steps.add(new Step("Camera", "Point the camera wall at the HIVE: HIVE tags listed below.",
                 "No frames: Limelight cable / pipeline. Frames but no tags: exposure, or the camera mount moved."));
 
@@ -210,13 +211,12 @@ public class HardwareCheck extends LinearOpMode {
                     if (deployed) defender.deploy(); else defender.stow();
                 }
                 reading = defender.status();
-            } else if (step.name.equals("LEDs")) {
-                StatusLights.Color[] cycle = {StatusLights.Color.RED, StatusLights.Color.GREEN, StatusLights.Color.AMBER,
-                        StatusLights.Color.OFF};
-                if (rtPressed) ledPhase = (ledPhase + 1) % 8;
-                lights.set(1, ledPhase < 4 ? cycle[ledPhase] : StatusLights.Color.OFF);
-                lights.set(2, ledPhase >= 4 ? cycle[ledPhase - 4] : StatusLights.Color.OFF);
-                reading = "LED " + (ledPhase < 4 ? 1 : 2) + " should be " + cycle[ledPhase % 4];
+            } else if (step.name.equals("Light")) {
+                StatusLights.Color[] cycle = StatusLights.Color.values();
+                if (rtPressed) ledPhase = (ledPhase + 1) % cycle.length;
+                lights.set(cycle[ledPhase]);
+                reading = String.format(Locale.US, "Light should be %s (position %.3f)", cycle[ledPhase],
+                        StatusLights.position(cycle[ledPhase]));
             } else if (step.name.equals("Camera")) {
                 HiveCamera.Frame f = camera.poll();
                 reading = camera.status() + (f == null ? "" : "; tags " + f.ids());

@@ -19,8 +19,8 @@ import java.util.Locale;
 
 /**
  * Finds the defender servo's STOWED and DEPLOYED positions (Defender), tests shooting with the brace
- * at different angles (does it get in the way of the balls?), and checks the LED wiring
- * (StatusLights). The robot does not drive. Nothing moves until a button is pressed after START.
+ * at different angles (does it get in the way of the balls?), and checks the status light
+ * (StatusLights: the goBILDA RGB Indicator Light on servo port 0). The robot does not drive. Nothing moves until a button is pressed after START.
  *
  * SERVO mode (gamepad1):
  *   dpad up / down     position +/- 0.01        dpad right / left  +/- 0.05
@@ -30,7 +30,9 @@ import java.util.Locale;
  *   X  save as STOWED   Y  save as DEPLOYED
  *   Start  EXTENDED_PWM on / off (wider travel for servos that need it)
  *   Right trigger held  SWEEP between 0.3 and 0.7 every second (is it wired and alive?)
- * Back switches to LED mode: A / B / X / Y toggle ports 0 / 1 / 2 / 3; note the color each lights.
+ * Back switches to LIGHT mode: A / B next / previous named color (check each looks like its name);
+ *   dpad up / down raw position +/- 0.01, right / left +/- 0.05 (find a color's position: JohnStatusLights);
+ *   X off.
  *
  * Saved values last until the app restarts: copy them into Defender.java (telemetry shows them).
  * Each volley is logged with the brace position to /sdcard/FIRST/john_v3_logs/r<run>_john_defender_shots_<time>.csv.
@@ -68,7 +70,8 @@ public class DefenderCalibration extends LinearOpMode {
         ElapsedTime clock = new ElapsedTime();
         ElapsedTime sweep = new ElapsedTime();
         boolean ledMode = false;
-        boolean[] on = new boolean[4];
+        int lightColor = 0;
+        double lightPos = 0;
         // Nothing saved yet: dpad steps start from the middle (the first press moves the servo there)
         double target = Double.isNaN(Defender.STOWED_POSITION) ? 0.5 : Defender.STOWED_POSITION;
         String note = "";
@@ -88,20 +91,30 @@ public class DefenderCalibration extends LinearOpMode {
                 ledMode = !ledMode;
             }
             if (ledMode) {
-                boolean[] press = {gamepad1.aWasPressed(), gamepad1.bWasPressed(), gamepad1.xWasPressed(), gamepad1.yWasPressed()};
-                for (int i = 0; i < 4; i++) {
-                    if (press[i]) {
-                        on[i] = !on[i];
-                        lights.channel(i, on[i]);
-                    }
+                StatusLights.Color[] colors = StatusLights.Color.values();
+                boolean named = false;
+                if (gamepad1.aWasPressed()) { lightColor = (lightColor + 1) % colors.length; named = true; }
+                if (gamepad1.bWasPressed()) { lightColor = (lightColor + colors.length - 1) % colors.length; named = true; }
+                if (gamepad1.xWasPressed()) { lightColor = 0; named = true; }
+                if (named) {
+                    lights.set(colors[lightColor]);
+                    lightPos = StatusLights.position(colors[lightColor]);
                 }
-                telemetry.addLine(">>> LED TEST (Back: servo)");
-                telemetry.addLine("A port 0 | B port 1 | X port 2 | Y port 3");
-                for (int i = 0; i < 4; i++) {
-                    telemetry.addData("Port " + i, on[i] ? "ON" : "off");
+                double step = 0;
+                if (gamepad1.dpadUpWasPressed()) step = 0.01;
+                if (gamepad1.dpadDownWasPressed()) step = -0.01;
+                if (gamepad1.dpadRightWasPressed()) step = 0.05;
+                if (gamepad1.dpadLeftWasPressed()) step = -0.05;
+                if (step != 0) {
+                    lightPos = Math.max(0.0, Math.min(1.0, lightPos + step));
+                    lights.setPosition(lightPos);
                 }
-                telemetry.addLine("Note the color of each port");
-                telemetry.addData("Lower = red?", StatusLights.LOWER_PORT_IS_RED);
+                telemetry.addLine(">>> LIGHT TEST (Back: servo)");
+                telemetry.addLine("A / B next / previous color | dpad raw position | X off");
+                telemetry.addData("Color", step != 0 || Math.abs(lightPos - StatusLights.position(colors[lightColor])) > 1e-9
+                        ? "(raw position)" : colors[lightColor].toString());
+                telemetry.addData("Position", "%.3f", lightPos);
+                telemetry.addLine("Does it look like its name? If not, find the position and set it in JohnStatusLights");
             } else {
                 // ---- Brace position ----
                 double step = 0;
