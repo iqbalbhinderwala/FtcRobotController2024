@@ -139,7 +139,7 @@ public class Constants {
      */
     public static Follower create(HardwareMap h, ForesightConfig config) {
         return new Follower(
-                new PinpointLocalizer(h, localizerConfig),
+                new OdometryOverlay(new PinpointLocalizer(h, localizerConfig)),   // vision shifts the pose, not the Pinpoint
                 new Mecanum(h, drivetrainConfig),
                 new Foresight(config)
         );

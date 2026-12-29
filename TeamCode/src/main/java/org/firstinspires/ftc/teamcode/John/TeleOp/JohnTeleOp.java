@@ -33,6 +33,7 @@ import org.firstinspires.ftc.teamcode.John.Hardware.Shooter;
 import org.firstinspires.ftc.teamcode.John.Pedro.QuietHold;
 import org.firstinspires.ftc.teamcode.John.Pedro.Constants;
 import org.firstinspires.ftc.teamcode.John.Pedro.OdometryWatchdog;
+import org.firstinspires.ftc.teamcode.John.Pedro.OdometryOverlay;
 import org.firstinspires.ftc.teamcode.John.Pedro.PinpointMemory;
 import org.firstinspires.ftc.teamcode.John.Pedro.PathWatcher;
 import org.firstinspires.ftc.teamcode.John.RobotGeometry;
@@ -407,6 +408,12 @@ public class JohnTeleOp extends LinearOpMode {
      * the drivers saw the intakes stop during the volley.
      */
     public static boolean INTAKE_WHILE_FIRING = true;
+    /**
+     * Full (the 4th ball in view, FourthBallSensor) with the intakes on: run them in reverse instead, so a 5th
+     * ball is pushed back out (G407: at most 4 at once). Not while the gate is open (feeding a volley). The
+     * intakes go back to pulling in as soon as the launcher is not full; the toggle (intakeOn) is kept.
+     */
+    public static boolean REVERSE_WHEN_FULL = true;
 
     private enum Shot { IDLE, MOVE, AIM, FIRE }
 
@@ -415,7 +422,8 @@ public class JohnTeleOp extends LinearOpMode {
     private static final String LOG_HEADER = "t_s,shot,x,y,h_deg,aim_deg,target_x,target_y,target_src,"
             + "distance,rpm_target,rpm,flywheel_mode,indexer_step,idx_deg,idx_target_deg,tags,up_cell,hive,up_height_in,tips_seen,watchdog,"
             + "stick_fwd,stick_left,stick_turn,heading_hold_deg,battery_v,cam_x,cam_y,cam_err_in,intake,intake_a_tps,intake_b_tps,buttons,"
-            + "pod_x,pod_y,pp_vx,pp_vy,pp_w_dps,pp_loop_us," + org.firstinspires.ftc.teamcode.John.Pedro.DriveLog.HEADER + ",fourth_ball,ball_alpha,ball_count,event";
+            + "pod_x,pod_y,pp_vx,pp_vy,pp_w_dps,pp_loop_us," + org.firstinspires.ftc.teamcode.John.Pedro.DriveLog.HEADER + ",fourth_ball,ball_alpha,ball_count,"
+            + "odo_x,odo_y,odo_h_deg,imu_deg,event";   // the odometry-only pose (no vision), the IMU yaw when it was read
 
     private Follower follower;
     private ForesightConfig foresight;
@@ -715,6 +723,8 @@ public class JohnTeleOp extends LinearOpMode {
         follower.setPose(start);
         watchdog.poseSet();
         follower.update();
+        OdometryOverlay overlay = OdometryOverlay.of(follower);
+        overlay.markStart();   // odometry-only pose: from here on, whatever vision does
         tracker = new CellTracker(red);   // match start: red audience / blue far CELL up
         if (startFrom == Start.AUTO && autoUpAudience != null) {
             tracker.setUpAudience(autoUpAudience);
@@ -750,6 +760,7 @@ public class JohnTeleOp extends LinearOpMode {
         double velT = 0.0;
         double lastCmdDir = Double.NaN;   // the last loop's commanded field direction (rad)
         boolean intakeOn = false;
+        boolean fullReverse = false;   // REVERSE_WHEN_FULL running the intakes in reverse
         boolean forwardIsB = true;
         // Without odometry
         boolean visionShot = false;
@@ -766,13 +777,14 @@ public class JohnTeleOp extends LinearOpMode {
             autoCorrect = true;
             kalman.reset();
         }
-        // The START rows: one value per header column (50; path_err_in, head_err_deg, fourth_ball, ball_alpha, ball_count before the event).
+        // The START rows: one value per header column (54; the last ones before the event: ball_count, odo_x, odo_y, odo_h_deg, imu_deg).
         // battery_v: the rest voltage from INIT (the flywheel's own reading is still its 12.0 default here)
         Double startVolts = Double.isNaN(restVolts) ? null : restVolts;
         log.row(0.0, shot, start.x(), start.y(), Math.toDegrees(start.heading()), null, null, null, null, null, null,
                 null, null, null, null, tracker.upCellName(), null, null, null, watchdog.state(), null, null, null, null,
                 startVolts, null, null, null, intake.status(), null, null, null,
                 null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null,
+                null, null, null, null,
                 String.format(Locale.US, "start %s at %s (%s)%s", red ? "red" : "blue", Drawing.format(start),
                         startFrom == Start.AUTO ? "from the autonomous"
                                 : wallFound != null ? walls.describe(MIN_START_SAMPLES)
@@ -790,6 +802,7 @@ public class JohnTeleOp extends LinearOpMode {
                     null, null, null, null, tracker.upCellName(), null, null, null, watchdog.state(), null, null, null, null,
                     startVolts, null, null, null, intake.status(), null, null, null,
                     null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null,
+                null, null, null, null,
                     String.format(Locale.US, "WARNING at START: the camera has seen no HIVE tag yet (%.1f s of INIT, "
                             + "%d frames)", initTimer.seconds(), initFrames));
         }
@@ -1162,7 +1175,7 @@ public class JohnTeleOp extends LinearOpMode {
                 vlog.kalman(clock.seconds(), now, counts[0], counts[1], est[0], est[1], kalman.sigmaIn(), before,
                         st == null ? 0.0 : st[0], st == null ? 0.0 : st[1], result + "; " + kalman.lastResult());
                 if (st != null) {
-                    follower.setPose(new Pose(now.x() + st[0], now.y() + st[1], now.heading()));
+                    overlay.shift(st[0], st[1]);   // never setPose here: it erased a loop of motion each step
                     watchdog.poseSet();
                     if (velPose != null) {   // the step is not a speed (STRAIGHT HOLD, approach limit)
                         velPose = new Pose(velPose.x() + st[0], velPose.y() + st[1], velPose.heading());
@@ -1414,12 +1427,23 @@ public class JohnTeleOp extends LinearOpMode {
             // Both intakes whenever on (2026-12-09: no longer only the one the robot drives toward).
             // B held reverses (e.g. to clear a ball).
             boolean feeding = INTAKE_WHILE_FIRING && !Double.isNaN(shooter.openSeconds());   // gate open: feed it
-            double intakePower = gamepad1.b && !gateService ? -Intake.POWER : intakeOn || feeding ? Intake.POWER : 0.0;
+            boolean manualReverse = gamepad1.b && !gateService;
+            boolean autoReverse = REVERSE_WHEN_FULL && intakeOn && !feeding && !manualReverse && fourthBall.present();
+            if (autoReverse != fullReverse) {
+                fullReverse = autoReverse;
+                String e = autoReverse ? "launcher full (4 balls): intakes in reverse" : "intakes forward again (not full)";
+                event = event == null ? e : event + "; " + e;
+            }
+            double intakePower = manualReverse || autoReverse ? -Intake.POWER : intakeOn || feeding ? Intake.POWER : 0.0;
             intake.set(intakePower);
-            if (!Double.isNaN(shooter.openSeconds())) {
-                fourthBall.resetCount();   // the gate is open: the volley empties the launcher
-            } else if (intakePower < 0) {
-                fourthBall.countUnknown();   // reversed: balls may have left
+            boolean gateOpen = !Double.isNaN(shooter.openSeconds());
+            String volleyCount = fourthBall.volley(gateOpen,   // shots off the count; empty after a full volley
+                    shooter.flywheel().targetRpm() - shooter.flywheel().rpm(), gateOpen ? shooter.openSeconds() : 0.0);
+            if (volleyCount != null) {
+                event = event == null ? volleyCount : event + "; " + volleyCount;
+            }
+            if (!gateOpen && manualReverse) {
+                fourthBall.countUnknown();   // reversed by hand: balls may have left (the full reverse keeps 4)
             }
 
             prof.lap("shooter");
@@ -1543,6 +1567,7 @@ public class JohnTeleOp extends LinearOpMode {
             Object[] cam = TagLocalizer.logCheck(frame, pose);   // odometry check (camera position, odometry heading)
             Object[] pods = watchdog.podReadings();   // raw pod counts and Pinpoint velocities (no extra read)
             Object[] drv = org.firstinspires.ftc.teamcode.John.Pedro.DriveLog.readings(follower);   // wheel powers, path errors
+            Pose odo = overlay.odometryOnly();
             log.row(clock.seconds(), shot, pose.x(), pose.y(), Math.toDegrees(pose.heading()),
                     aimPose == null ? null : Math.toDegrees(aimPose.heading()), target[0], target[1], tracker.source(),
                     distance, shooter.flywheel().isOn() ? shooter.flywheel().targetRpm() : 0.0, shooter.flywheel().rpm(),
@@ -1556,7 +1581,8 @@ public class JohnTeleOp extends LinearOpMode {
                     drv[0], drv[1], drv[2], drv[3], drv[4], drv[5],
                     fourthBall.isConfigured() ? (fourthIn ? 1 : fourthBall.passing() ? 2 : 0) : null,   // 2: passing
                     Double.isNaN(fourthBall.alpha()) ? null : fourthBall.alpha(),   // the last raw reading
-                    fourthBall.isConfigured() ? fourthBall.count() : null, event);   // -1: unknown, 4: full
+                    fourthBall.isConfigured() ? fourthBall.count() : null,
+                    odo.x(), odo.y(), Math.toDegrees(odo.heading()), fallback.fresh() ? fallback.yawDeg() : null, event);   // -1: unknown, 4: full
             prof.lap("log");
             prof.end();
         }

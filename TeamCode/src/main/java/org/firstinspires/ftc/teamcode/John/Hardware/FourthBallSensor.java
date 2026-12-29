@@ -30,7 +30,13 @@ import com.qualcomm.robotcore.hardware.NormalizedColorSensor;
  * had merged them) and adds 1 to count() (up to 3). With 3 counted, the next ball in view is the 4th at once
  * (FOURTH_READINGS new readings; passes run up to 0.86 s and a 4th ball stayed as little as 1.07 s before the
  * volley, so no time rule fits both). The hold rule stays as the fallback for a miscount: ON_HOLD_MS with the
- * count unknown, KNOWN_HOLD_MS with it known (a long pass, r4179 14.8 s 0.86 s, is not the 4th). resetCount() at each volley (the gate open); countUnknown() after the intakes ran in
+ * count unknown, KNOWN_HOLD_MS with it known (a long pass, r4179 14.8 s 0.86 s, is not the 4th).
+ *
+ * SHOTS (volley(), every loop): while the gate is open each flywheel dip (more than SHOT_DIP_RPM under the
+ * target, after being within SHOT_REARM_RPM) takes one ball off the count, so the light counts down. Two balls
+ * often leave 0.2 s apart as one dip (r4179 / r4171: 3 dips for most volleys of 4), so when the gate closes a
+ * volley open FULL_VOLLEY_S or more (or with as many dips as balls) empties the count; a shorter one (A let go)
+ * leaves the start count minus the dips. The ball sensor is ignored while the gate is open. resetCount() at each volley (the gate open); countUnknown() after the intakes ran in
  * reverse (balls may have left); unknown until the first volley (the balls left from the Auto are not known). passing(): a
  * ball in view but not (yet) the 4th, held FLASH_MS after it leaves so a short pass is visible on the light.
  */
@@ -48,6 +54,12 @@ public class FourthBallSensor {
     public static int END_READINGS = 2;
     /** The hold fallback with the count known (under 3): longer than the longest pass seen (0.95 s, r4158). */
     public static double KNOWN_HOLD_MS = 1000;
+    /** A shot: the flywheel this far under its target while the gate is open ... */
+    public static double SHOT_DIP_RPM = 170;
+    /** ... after being back within this (the next dip counts only after a recovery). */
+    public static double SHOT_REARM_RPM = 90;
+    /** The gate open this long: the volley emptied the launcher, whatever the dips say. */
+    public static double FULL_VOLLEY_S = 2.0;
     /** With 3 passes counted: this many new readings in view = the 4th ball. */
     public static int FOURTH_READINGS = 1;
     public static double READ_MS = 50;
@@ -61,6 +73,11 @@ public class FourthBallSensor {
     private int count = -1;               // balls counted past the sensor since the last volley; -1: unknown
     private boolean inPass;               // a ball in view, not yet END_READINGS dark readings after it
     private int passReadings;             // new readings in view during this pass
+    private boolean inVolley;             // the gate is open
+    private int volleyStart = -1;         // the count when the gate opened (4: full), -1: unknown
+    private int shots;                    // flywheel dips in this volley
+    private boolean shotArmed;
+    private double openSeconds;
     private long lastReadNs;
 
     /** null sensor = not configured: never present. */
@@ -93,6 +110,10 @@ public class FourthBallSensor {
      */
     public boolean accept(double alpha) {
         if (Double.isNaN(alpha)) return present;
+        if (inVolley) {   // balls are leaving: the count comes from the shots
+            lastAlpha = alpha;
+            return false;
+        }
         long now = System.nanoTime();
         if (alpha != lastAlpha) {   // a new measurement (the same value again is the old one re-read)
             lastAlpha = alpha;
@@ -132,7 +153,42 @@ public class FourthBallSensor {
         return present ? 4 : count;
     }
 
-    /** A volley: the launcher is emptied (call while the gate is open). */
+    /**
+     * Every loop: the gate open or not, the flywheel's RPM under its target, how long the gate has been open.
+     * Returns an event when a volley ends (the shots counted and the count left), else null.
+     */
+    public String volley(boolean gateOpen, double belowRpm, double gateOpenSeconds) {
+        if (gateOpen) {
+            if (!inVolley) {
+                inVolley = true;
+                volleyStart = count();
+                shots = 0;
+                shotArmed = belowRpm < SHOT_REARM_RPM;
+                present = false;
+                inPass = false;
+                aboveSinceNs = -1;
+            }
+            openSeconds = gateOpenSeconds;
+            if (shotArmed && belowRpm > SHOT_DIP_RPM) {
+                shots++;
+                shotArmed = false;
+            } else if (!shotArmed && belowRpm < SHOT_REARM_RPM) {
+                shotArmed = true;
+            }
+            count = volleyStart >= 0 ? Math.max(0, volleyStart - shots) : -1;
+            return null;
+        }
+        if (!inVolley) return null;
+        inVolley = false;
+        boolean full = openSeconds >= FULL_VOLLEY_S || (volleyStart >= 0 && shots >= volleyStart);
+        count = full ? 0 : volleyStart >= 0 ? Math.max(0, volleyStart - shots) : -1;
+        offCount = 0;
+        return String.format(java.util.Locale.US, "volley: %d shot%s counted in %.1f s, ball count %s -> %s%s", shots,
+                shots == 1 ? "" : "s", openSeconds, volleyStart < 0 ? "unknown" : String.valueOf(volleyStart),
+                count < 0 ? "unknown" : String.valueOf(count), full ? " (full volley: empty)" : "");
+    }
+
+    /** The launcher is empty (a test, or a volley outside volley()). */
     public void resetCount() {
         count = 0;
         inPass = false;

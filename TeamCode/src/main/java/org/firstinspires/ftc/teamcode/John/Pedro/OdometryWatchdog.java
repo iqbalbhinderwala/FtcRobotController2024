@@ -164,7 +164,7 @@ public class OdometryWatchdog {
                 logEvent(now, "RE-ANCHORED", pose, String.format("%d reads agree with each other, not with the last "
                         + "good pose: that one was wrong (%s)", agreeing, problem));
                 lastGood = pose;
-                PinpointMemory.remember(pose);
+                PinpointMemory.remember(pinpointPose());
                 lastGoodS = now;
                 jumpStreak = 0;
                 agreeing = 0;
@@ -194,7 +194,7 @@ public class OdometryWatchdog {
             }
             if (!staleRead) {   // a FAULT_BAD_READ read never becomes the reference
                 lastGood = pose;
-                PinpointMemory.remember(pose);
+                PinpointMemory.remember(pinpointPose());
                 lastGoodS = now;
             }
             Velocity v = follower.velocity();
@@ -271,7 +271,9 @@ public class OdometryWatchdog {
         }
         if (lastGood != null) {
             // At the field center with heading ~0 after being elsewhere: a zero read or a reboot
-            boolean nearOrigin = Math.hypot(pose.x(), pose.y()) < REBOOT_RADIUS_IN
+            // (the Pinpoint's own pose: the vision shift would hide its zeros)
+            Pose own = pinpointPose();
+            boolean nearOrigin = Math.hypot(own.x(), own.y()) < REBOOT_RADIUS_IN
                     && Math.abs(Math.toDegrees(normalize(pose.heading()))) < REBOOT_HEADING_DEG;
             if (nearOrigin && Math.hypot(lastGood.x(), lastGood.y()) >= REBOOT_RADIUS_IN
                     && Math.hypot(pose.x() - lastGood.x(), pose.y() - lastGood.y()) > REBOOT_JUMP_IN) {
@@ -288,6 +290,13 @@ public class OdometryWatchdog {
             }
         }
         return "";
+    }
+
+    /** The Pinpoint's own pose at its last update (no extra read), without the vision shift (OdometryOverlay). */
+    private Pose pinpointPose() {
+        return new Pose(pinpoint.getPosX(org.firstinspires.ftc.robotcore.external.navigation.DistanceUnit.INCH),
+                pinpoint.getPosY(org.firstinspires.ftc.robotcore.external.navigation.DistanceUnit.INCH),
+                pinpoint.getHeading(org.firstinspires.ftc.robotcore.external.navigation.AngleUnit.RADIANS));
     }
 
     /** b could follow a in the time between them (the same limits as the jump check). */

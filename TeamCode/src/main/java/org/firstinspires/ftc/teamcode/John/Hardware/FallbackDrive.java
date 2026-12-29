@@ -126,6 +126,11 @@ public class FallbackDrive {
         offset = normalize(fieldHeading - yaw);
     }
 
+    /** The IMU's own yaw (degrees, 0 at INIT), as of the last read: no pose or vision ever changes it. */
+    public double yawDeg() {
+        return Math.toDegrees(yaw);
+    }
+
     /** Field heading minus IMU yaw (degrees): steady while turning when the IMU mounting is right. */
     public double offsetDeg() {
         return Math.toDegrees(offset);
