@@ -4,6 +4,9 @@ import com.acmerobotics.dashboard.canvas.Canvas;
 import com.acmerobotics.dashboard.config.Config;
 import com.pedropathing.math.Pose;
 
+import org.firstinspires.ftc.teamcode.John.Hardware.BallLight;
+import org.firstinspires.ftc.teamcode.John.Hardware.FourthBallSensor;
+import org.firstinspires.ftc.teamcode.John.Hardware.StatusLights;
 import org.firstinspires.ftc.teamcode.John.RobotGeometry;
 import org.firstinspires.ftc.teamcode.John.Vision.HiveCamera;
 import org.firstinspires.ftc.teamcode.John.Vision.HiveTags;
@@ -61,6 +64,14 @@ public class Drawing {
     public static int OUTLINE_STROKE_WIDTH = 1;
     public static int HEADING_STROKE_WIDTH = 2;
     public static String TEXT_FONT = "3px sans-serif";
+
+    /** The ball count, as a number on the robot ("?": unknown), in the status light's color (BallLight). */
+    public static int BALL_COUNT_TEXT_IN = 7;
+    /** This far behind the robot's center, so the heading arrow in the picture stays visible. */
+    public static double BALL_COUNT_BACK_IN = 2.5;
+    /** While the light is off (0, or unknown). */
+    public static String BALL_COUNT_OFF_COLOR = "white";
+    public static String BALL_COUNT_BACK_COLOR = "black";
 
     /** Tags the camera sees: where it sees them (from the pose), and where they really are. */
     public static boolean DRAW_TAGS = true;
@@ -125,6 +136,40 @@ public class Drawing {
             canvas.setStrokeWidth(HEADING_STROKE_WIDTH);
             canvas.strokeLine(pose.x() + from * Math.cos(dir), pose.y() + from * Math.sin(dir),
                     pose.x() + (from + 4.0) * Math.cos(dir), pose.y() + (from + 4.0) * Math.sin(dir));
+        }
+    }
+
+    /** The ball count as a number on the robot, upright on screen, in the status light's color; "?": unknown. */
+    public static void drawBallCount(Canvas canvas, Pose pose, FourthBallSensor balls) {
+        if (canvas == null || pose == null) {
+            return;
+        }
+        applyFieldTransform(canvas);
+        canvas.setFill(BALL_COUNT_BACK_COLOR);
+        double x = pose.x() - BALL_COUNT_BACK_IN * Math.cos(pose.heading());
+        double y = pose.y() - BALL_COUNT_BACK_IN * Math.sin(pose.heading());
+        canvas.fillCircle(x, y, BALL_COUNT_TEXT_IN * 0.6);
+        // The text starts at its lower left corner: half a digit left and down centers it
+        double[] at = screenOffset(x, y, -0.28 * BALL_COUNT_TEXT_IN, -0.36 * BALL_COUNT_TEXT_IN);
+        canvas.setFill(cssColor(BallLight.color(balls)));
+        canvas.fillText(balls.count() < 0 ? "?" : Integer.toString(balls.count()), at[0], at[1],
+                "bold " + BALL_COUNT_TEXT_IN + "px sans-serif", textTheta(), false);
+    }
+
+    /** A status light color on screen, bright enough to read on black. */
+    private static String cssColor(StatusLights.Color c) {
+        switch (c) {
+            case RED: return "#ff3b30";
+            case ORANGE: return "#ff8c1a";
+            case YELLOW: return "#ffe600";
+            case SAGE: return "#a8e05f";
+            case GREEN: return "#2ee64a";
+            case AZURE: return "#33ccff";
+            case BLUE: return "#4d8dff";
+            case INDIGO: return "#8a7dff";
+            case VIOLET: return "#cc66ff";
+            case WHITE: return "white";
+            default: return BALL_COUNT_OFF_COLOR;
         }
     }
 

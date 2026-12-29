@@ -80,6 +80,8 @@ public class AutoSettings {
     private static final String KEY_POSE_H = "john.pose.heading";
     private static final String KEY_POSE_TIME = "john.pose.time";
     private static final String KEY_UP_AUDIENCE = "john.upAudience";
+    private static final String KEY_BALLS = "john.balls";
+    private static final String KEY_BALLS_TIME = "john.balls.time";
 
     private Alliance alliance = Alliance.RED;
     private StartTile tile = StartTile.C1;
@@ -269,6 +271,21 @@ public class AutoSettings {
     public static Boolean loadUpAudience(Map<String, Object> blackboard) {
         Object v = blackboard.get(KEY_UP_AUDIENCE);
         return v instanceof Boolean ? (Boolean) v : null;
+    }
+
+    /** Hands the ball count (FourthBallSensor.count(), -1: unknown) to a following OpMode, with the time. */
+    public static void saveBallCount(Map<String, Object> blackboard, int balls) {
+        blackboard.put(KEY_BALLS, balls);
+        blackboard.put(KEY_BALLS_TIME, System.currentTimeMillis());
+    }
+
+    /** The ball count an earlier OpMode saved at most maxAgeS ago, or -1 (unknown). */
+    public static int loadBallCount(Map<String, Object> blackboard, double maxAgeS) {
+        Object n = blackboard.get(KEY_BALLS);
+        Object t = blackboard.get(KEY_BALLS_TIME);
+        if (!(n instanceof Number) || !(t instanceof Number)) return -1;
+        double ageS = (System.currentTimeMillis() - ((Number) t).longValue()) / 1000.0;
+        return ageS <= maxAgeS ? ((Number) n).intValue() : -1;
     }
 
     /** The pose an earlier OpMode handed over, or null. */

@@ -12,6 +12,7 @@ import com.qualcomm.robotcore.hardware.OpticalDistanceSensor;
 import com.qualcomm.robotcore.util.ElapsedTime;
 
 import org.firstinspires.ftc.robotcore.external.navigation.DistanceUnit;
+import org.firstinspires.ftc.teamcode.John.Hardware.BallLight;
 import org.firstinspires.ftc.teamcode.John.Hardware.FourthBallSensor;
 import org.firstinspires.ftc.teamcode.John.Hardware.StatusLights;
 import org.firstinspires.ftc.teamcode.John.Util.CsvLog;
@@ -103,12 +104,10 @@ public class BallDistanceTest extends LinearOpMode {
                 : (distA == null && distB == null ? " " + DIST_A_NAME : "");
 
         FourthBallSensor fourth = new FourthBallSensor(color);
-        StatusLights light = null;
+        BallLight light = null;
         if (colorOnly) {
-            try {
-                light = new StatusLights(hardwareMap);
-                light.off();
-            } catch (Exception e) {
+            light = new BallLight(hardwareMap);
+            if (!light.isConfigured()) {
                 missing += " " + StatusLights.NAME + " (light)";
             }
         }
@@ -244,7 +243,7 @@ public class BallDistanceTest extends LinearOpMode {
     }
 
     /** The 4th-ball detector on this loop's alpha (Color Test only): the light, a screen line, Dashboard. */
-    private void showFourth(FourthBallSensor fourth, StatusLights light, double[] r, boolean colorOnly) {
+    private void showFourth(FourthBallSensor fourth, BallLight light, double[] r, boolean colorOnly) {
         if (!colorOnly || Double.isNaN(r[7])) return;
         boolean wasPresent = fourth.present();
         boolean present = fourth.accept(r[7]);
@@ -252,10 +251,7 @@ public class BallDistanceTest extends LinearOpMode {
             fourth.resetCount();   // the 4th taken off: start counting again (the TeleOp resets at each volley)
         }
         if (light != null) {
-            int n = fourth.count();
-            light.set(n == 4 ? StatusLights.Color.GREEN : n == 3 ? StatusLights.Color.YELLOW
-                    : n == 2 ? StatusLights.Color.ORANGE : n == 1 ? StatusLights.Color.VIOLET
-                    : fourth.passing() ? StatusLights.Color.BLUE : StatusLights.Color.OFF);
+            light.show(fourth);
         }
         telemetry.addData("4th ball", "%s, count %s   (alpha %.3f; on >= %.2f for %.1f s, off < %.2f x%d)",
                 present ? "YES" : "no", fourth.count() < 0 ? "unknown (Y: 0)" : String.valueOf(fourth.count()), r[7], FourthBallSensor.ON_ALPHA, FourthBallSensor.ON_HOLD_MS / 1000.0,

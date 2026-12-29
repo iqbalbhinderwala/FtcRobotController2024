@@ -28,6 +28,8 @@ import com.qualcomm.robotcore.util.ElapsedTime;
 
 import org.firstinspires.ftc.teamcode.John.Aimer;
 import org.firstinspires.ftc.teamcode.John.Dashboard.Drawing;
+import org.firstinspires.ftc.teamcode.John.Hardware.BallLight;
+import org.firstinspires.ftc.teamcode.John.Hardware.FourthBallSensor;
 import org.firstinspires.ftc.teamcode.John.Hardware.Flywheel;
 import org.firstinspires.ftc.teamcode.John.Hardware.Indexer;
 import org.firstinspires.ftc.teamcode.John.Hardware.Intake;
@@ -95,7 +97,11 @@ import java.util.function.Supplier;
  * and shoots the rest (at most MAX_SIDE_SWITCHES times per volley).
  * A failed aim (more than Aimer.AIM_MAX_ERROR_DEG off) skips that volley.
  *
- * At most 4 balls at a time (G407): there is no ball sensor, so a volley counts as having emptied
+ * BALL COUNT (2026-12-28): FourthBallSensor counts from the preload (3 in line, the 4th seen by the sensor), up
+ * in the GARDEN and down with the shots, shown on the status light (BallLight) from INIT on and handed to the
+ * TeleOp. It only informs: the routine does not use it.
+ *
+ * At most 4 balls at a time (G407): the count is an estimate, so a volley counts as having emptied
  * John only when all its indexer steps were done (not skipped, stuck or cut short by a tip). If
  * volley 1 did not, it is tried once more; if it still did not, the GARDEN is skipped (he may still
  * hold balls) and he goes on to look and shoot with what he has.
@@ -499,6 +505,10 @@ public class JohnAuto extends LinearOpMode {
      * 1.8 = the slowest 4-ball train + 0.15 s.
      */
     public static double GATE_OPEN_S = 1.8;
+    /** Balls loaded before the match, for the ball count (4: shown once the sensor sees the 4th). */
+    public static int PRELOADED_BALLS = 4;
+    /** Ball count: a volley open to within this of GATE_OPEN_S emptied John (the last loop before it closes). */
+    public static double FULL_VOLLEY_MARGIN_S = 0.2;
     /** Hard limits per stage (seconds): past them the stage is dropped and the routine goes on. */
     public static double STEP_AIM_MAX_S = 6.0;
     public static double VOLLEY_MAX_S = 9.0;
@@ -513,7 +523,8 @@ public class JohnAuto extends LinearOpMode {
     private static final String LOG_HEADER = "t_s,step,x,y,h_deg,follower,shooter,intake,intake_a_tps,intake_b_tps,target_x,target_y,"
             + "target_src,up_cell,tags,watchdog,idx_deg,idx_target_deg,idx_amps,cam_x,cam_y,cam_err_in,"
             + "hive,up_height_in,fw_rpm,fw_target,fw_mode,fw_amps,fw_f,battery_v,"
-            + "pod_x,pod_y,pp_vx,pp_vy,pp_w_dps,pp_loop_us," + org.firstinspires.ftc.teamcode.John.Pedro.DriveLog.HEADER + ",event";
+            + "pod_x,pod_y,pp_vx,pp_vy,pp_w_dps,pp_loop_us," + org.firstinspires.ftc.teamcode.John.Pedro.DriveLog.HEADER
+            + ",fourth_ball,ball_alpha,ball_count,event";
 
     private Follower follower;
     private ForesightConfig foresight;
@@ -526,6 +537,7 @@ public class JohnAuto extends LinearOpMode {
     /** Driving to this shooting spot (field frame): spin the flywheel up SPIN_LEAD_S before it; null: not. */
     private Pose spinGoal;
     private Intake intake;
+    private FourthBallSensor fourthBall;
     private boolean blue;
     private String step = "init";
     private boolean advance;
@@ -585,6 +597,9 @@ public class JohnAuto extends LinearOpMode {
         watcher = new PathWatcher(follower, this::logEvent);
         camera = new HiveCamera(hardwareMap);
         intake = new Intake(hardwareMap);
+        fourthBall = new FourthBallSensor(hardwareMap);
+        fourthBall.startWith(PRELOADED_BALLS);
+        BallLight ballLight = new BallLight(hardwareMap);
         boolean haveSettings = AutoSettings.isSaved(blackboard);
         AutoSettings settings = new AutoSettings(blackboard);
         blue = settings.alliance() == AutoSettings.Alliance.BLUE;
@@ -603,6 +618,8 @@ public class JohnAuto extends LinearOpMode {
             hubs.clear();
             restVolts = Battery.read(hardwareMap);
             pinpointMemory.initLoop(initTimer.seconds());
+            fourthBall.update();
+            ballLight.show(fourthBall);
             Pose wall = wallStart(settings);
             HiveCamera.Frame initFrame = camera.poll();
             if (initFrame != null) {
@@ -633,6 +650,9 @@ public class JohnAuto extends LinearOpMode {
             }
             if (Math.abs(prongDeg) > START_PRONG_REZERO_DEG) {
                 banner.check(String.format(Locale.US, "Prong reads %.0f deg: check it is vertical down (zeroed at START)", prongDeg));
+            }
+            if (fourthBall.isConfigured() && PRELOADED_BALLS == 4 && !fourthBall.present()) {
+                banner.check("4th ball not seen: are all 4 loaded?");
             }
             if (planB()) {
                 banner.note("Plan B: no tags until the HIVE tips (expected)");
@@ -679,6 +699,7 @@ public class JohnAuto extends LinearOpMode {
                 telemetry.addLine("NO GAME SETUP: this autonomous will not run.");
                 telemetry.addLine("Stop, run [John] Game Setup, then INIT [John] Auto again.");
             }
+            telemetry.addData("Balls (estimate)", fourthBall.count() < 0 ? "unknown" : String.valueOf(fourthBall.count()));
             telemetry.addData("Camera", camera.status());
             telemetry.update();
 
@@ -686,6 +707,7 @@ public class JohnAuto extends LinearOpMode {
             Drawing.drawField(packet.fieldOverlay());
             if (haveSettings) {
                 Drawing.drawRobot(packet.fieldOverlay(), start);
+                Drawing.drawBallCount(packet.fieldOverlay(), start, fourthBall);
                 Drawing.drawTags(packet.fieldOverlay(), start, initFrame);
             }
             dashboard.sendTelemetryPacket(packet);
@@ -734,6 +756,9 @@ public class JohnAuto extends LinearOpMode {
                 prongAtStart, Math.abs(prongAtStart) > START_PRONG_REZERO_DEG ? " (far off: the gate was moved, "
                         + "or the count was wrong)" : ""));
         logEvent("variant: " + VARIANT);
+        logEvent(!fourthBall.isConfigured() ? "ball count: no sensor"
+                : "ball count at START: " + fourthBall.count() + (fourthBall.present() ? " (4th ball seen)"
+                        : " (4th ball not seen; the others are taken as loaded)"));
         logEvent(Battery.note(restVolts) + " (last INIT reading, before the flywheel)");
         logEvent(pinpointMemory.note());
         if (planB()) {
@@ -784,6 +809,8 @@ public class JohnAuto extends LinearOpMode {
             if (intakeReset != null) {
                 logEvent(intakeReset);
             }
+            fourthBall.update();   // reads the sensor at most every READ_MS (about 7 ms a read)
+            ballLight.show(fourthBall);
             prof.lap("reads");
             double nowS = clock.seconds();
             if (STEP_MODE && step.startsWith("press Y")) {
@@ -831,6 +858,14 @@ public class JohnAuto extends LinearOpMode {
             if (shooterEvent != null) {
                 logEvent(shooterEvent);
             }
+            boolean gateOpen = !Double.isNaN(shooter.openSeconds());
+            String volleyCount = fourthBall.volley(gateOpen,   // shots off the count; empty after a full volley
+                    shooter.flywheel().targetRpm() - shooter.flywheel().rpm(), gateOpen ? shooter.openSeconds() : 0.0,
+                    GATE_OPEN_S - FULL_VOLLEY_MARGIN_S);
+            if (volleyCount != null) {
+                logEvent(volleyCount);
+            }
+            AutoSettings.saveBallCount(blackboard, fourthBall.count());   // for the TeleOp
             // Only good poses: at STOP the Pinpoint reads NOT_READY / zeros, and saving that handed the
             // TeleOp (0, 0, 0) (r0134 -> r0136)
             if (state == OdometryWatchdog.State.OK) {
@@ -855,6 +890,7 @@ public class JohnAuto extends LinearOpMode {
                     tracker.source());
             telemetry.addData("Shooter", shooter.status());
             telemetry.addData("Intake", intake.status());
+            telemetry.addData("Balls (estimate)", fourthBall.count() < 0 ? "unknown" : String.valueOf(fourthBall.count()));
             telemetry.addData("Camera", camera.status());
             telemetry.addData("Pinpoint", "%s, %s", state, watchdog.status());
             telemetry.addData("Blocked / pushed", "%d%s", watcher.trips(),
@@ -865,6 +901,7 @@ public class JohnAuto extends LinearOpMode {
             TelemetryPacket packet = new TelemetryPacket(Drawing.drawDefaultField());
             Drawing.drawField(packet.fieldOverlay());
             Drawing.drawRobot(packet.fieldOverlay(), pose);
+            Drawing.drawBallCount(packet.fieldOverlay(), pose, fourthBall);
             Drawing.drawTags(packet.fieldOverlay(), pose, frame);
             Drawing.drawTarget(packet.fieldOverlay(), null, target[0], target[1], "orange");
             dashboard.sendTelemetryPacket(packet);
@@ -876,6 +913,7 @@ public class JohnAuto extends LinearOpMode {
         }
         prof.close();
         logEvent("stop at " + Drawing.format(follower.pose()));
+        ballLight.off();
         shooter.stop();
         intake.off();
         camera.stop();
@@ -2213,7 +2251,9 @@ public class JohnAuto extends LinearOpMode {
                 tracker.hiveStateName(), Double.isNaN(tracker.upHeight()) ? null : tracker.upHeight(),
                 fw.rpm(), fw.isOn() ? fw.targetRpm() : 0.0, fw.mode(), fw.isOn() ? nullIfNaN(fw.lastAmps()) : null,
                 fw.effectiveF(), fw.voltage(), pods[0], pods[1], pods[2], pods[3], pods[4], pods[5],
-                drv[0], drv[1], drv[2], drv[3], drv[4], drv[5], event);
+                drv[0], drv[1], drv[2], drv[3], drv[4], drv[5],
+                fourthBall.isConfigured() ? (fourthBall.present() ? 1 : fourthBall.passing() ? 2 : 0) : null,   // 2: passing
+                nullIfNaN(fourthBall.alpha()), fourthBall.isConfigured() ? fourthBall.count() : null, event);
     }
 
     private static Double nullIfNaN(double v) {

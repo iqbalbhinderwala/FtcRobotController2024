@@ -37,7 +37,8 @@ import com.qualcomm.robotcore.hardware.NormalizedColorSensor;
  * often leave 0.2 s apart as one dip (r4179 / r4171: 3 dips for most volleys of 4), so when the gate closes a
  * volley open FULL_VOLLEY_S or more (or with as many dips as balls) empties the count; a shorter one (A let go)
  * leaves the start count minus the dips. The ball sensor is ignored while the gate is open. resetCount() at each volley (the gate open); countUnknown() after the intakes ran in
- * reverse (balls may have left); unknown until the first volley (the balls left from the Auto are not known). passing(): a
+ * reverse (balls may have left). startWith() sets the count at the start: the Auto starts with its preload and hands
+ * its count to the TeleOp (AutoSettings.saveBallCount); without an Auto it is unknown until the first volley. passing(): a
  * ball in view but not (yet) the 4th, held FLASH_MS after it leaves so a short pass is visible on the light.
  */
 @Config("JohnFourthBall")
@@ -148,9 +149,20 @@ public class FourthBallSensor {
         return present;
     }
 
-    /** Balls counted past the sensor since the last volley (0-3), 4 with the 4th in view; -1: unknown. */
+    /** Balls counted past the sensor since the last volley (0-3), 4 with the 4th in view; -1: unknown (or no sensor). */
     public int count() {
-        return present ? 4 : count;
+        return sensor == null ? -1 : present ? 4 : count;
+    }
+
+    /**
+     * Start from a known count (the Auto's preload, or the count the Auto handed over); -1: unknown. 4 starts
+     * as 3: the sensor sees the 4th ball itself, at its first reading.
+     */
+    public void startWith(int balls) {
+        count = balls < 0 ? -1 : Math.min(3, balls);
+        present = false;
+        inPass = false;
+        aboveSinceNs = -1;
     }
 
     /**
@@ -158,6 +170,12 @@ public class FourthBallSensor {
      * Returns an event when a volley ends (the shots counted and the count left), else null.
      */
     public String volley(boolean gateOpen, double belowRpm, double gateOpenSeconds) {
+        return volley(gateOpen, belowRpm, gateOpenSeconds, FULL_VOLLEY_S);
+    }
+
+    /** The same with another FULL_VOLLEY_S (the Auto closes the gate sooner than the drivers do). */
+    public String volley(boolean gateOpen, double belowRpm, double gateOpenSeconds, double fullVolleyS) {
+        if (sensor == null) return null;
         if (gateOpen) {
             if (!inVolley) {
                 inVolley = true;
@@ -180,8 +198,10 @@ public class FourthBallSensor {
         }
         if (!inVolley) return null;
         inVolley = false;
-        boolean full = openSeconds >= FULL_VOLLEY_S || (volleyStart >= 0 && shots >= volleyStart);
-        count = full ? 0 : volleyStart >= 0 ? Math.max(0, volleyStart - shots) : -1;
+        boolean full = openSeconds >= fullVolleyS || (volleyStart >= 0 && shots >= volleyStart);
+        // At most 3: a 4th ball still there is seen by the sensor again at its next reading (r4191 136.9 s: open
+        // 0.3 s, no dip, the 4th gone from view)
+        count = full ? 0 : volleyStart >= 0 ? Math.max(0, Math.min(3, volleyStart - shots)) : -1;
         offCount = 0;
         return String.format(java.util.Locale.US, "volley: %d shot%s counted in %.1f s, ball count %s -> %s%s", shots,
                 shots == 1 ? "" : "s", openSeconds, volleyStart < 0 ? "unknown" : String.valueOf(volleyStart),
