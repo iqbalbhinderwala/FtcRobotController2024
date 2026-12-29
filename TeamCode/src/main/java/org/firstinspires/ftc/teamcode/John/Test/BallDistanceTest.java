@@ -48,7 +48,8 @@ import java.util.Locale;
  * the color channels are logged too. Each I2C read takes a few ms: read_ms per sensor is logged.
  *
  * The Color Test also runs the 4th-ball detector (FourthBallSensor, tunable as JohnFourthBall) on the alpha it
- * reads and shows it on the status light (StatusLights, servo port 0): GREEN = 4th ball there, off = not; the
+ * reads and shows it on the status light (StatusLights, servo port 0): GREEN = 4th ball there, BLUE = a ball
+ * passing (in view, not held long enough), off = none; the
  * screen, the loop log (fourth) and Dashboard (g_fourth) show it too. No light configured: screen only.
  *
  * Logs (/sdcard/FIRST/john_v3_logs): r<run>_john_ball_distance_<time>.csv every loop,
@@ -245,10 +246,11 @@ public class BallDistanceTest extends LinearOpMode {
         if (!colorOnly || Double.isNaN(r[7])) return;
         boolean present = fourth.accept(r[7]);
         if (light != null) {
-            light.set(present ? StatusLights.Color.GREEN : StatusLights.Color.OFF);
+            light.set(present ? StatusLights.Color.GREEN : fourth.passing() ? StatusLights.Color.BLUE : StatusLights.Color.OFF);
         }
-        telemetry.addData("4th ball", "%s   (alpha %.3f; on >= %.2f, off < %.2f, %d in a row)",
-                present ? "YES" : "no", r[7], FourthBallSensor.ON_ALPHA, FourthBallSensor.OFF_ALPHA, FourthBallSensor.CONFIRM);
+        telemetry.addData("4th ball", "%s   (alpha %.3f; on >= %.2f for %.1f s, off < %.2f x%d)",
+                present ? "YES" : "no", r[7], FourthBallSensor.ON_ALPHA, FourthBallSensor.ON_HOLD_MS / 1000.0,
+                FourthBallSensor.OFF_ALPHA, FourthBallSensor.CONFIRM);
         dash.addData("g_fourth", present ? 1 : 0);
     }
 
