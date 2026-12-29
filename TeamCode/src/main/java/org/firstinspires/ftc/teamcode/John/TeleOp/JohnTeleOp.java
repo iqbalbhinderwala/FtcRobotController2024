@@ -190,9 +190,16 @@ public class JohnTeleOp extends LinearOpMode {
 
     // ---- Driving ----
     /** Testing: drive relative to the robot instead of the field (left stick button picks the forward end). */
-    /** The status light's color while the 4th ball is in the launcher (off otherwise). */
+    /**
+     * The status light shows the ball count (FourthBallSensor.count(), since the last volley): off 0,
+     * ONE_BALL_COLOR 1, TWO_BALLS_COLOR 2, THREE_BALLS_COLOR 3, FOURTH_BALL_COLOR full (the 4th ball in view).
+     * Count unknown (until the first volley, or after the intakes ran in reverse): off, with a
+     * PASSING_BALL_COLOR flash for each ball the sensor sees.
+     */
     public static StatusLights.Color FOURTH_BALL_COLOR = StatusLights.Color.GREEN;
-    /** The status light's color while a ball passes the 4th-ball sensor (seen, not yet held ON_HOLD_MS). */
+    public static StatusLights.Color ONE_BALL_COLOR = StatusLights.Color.VIOLET;
+    public static StatusLights.Color TWO_BALLS_COLOR = StatusLights.Color.ORANGE;
+    public static StatusLights.Color THREE_BALLS_COLOR = StatusLights.Color.YELLOW;
     public static StatusLights.Color PASSING_BALL_COLOR = StatusLights.Color.BLUE;
     public static boolean ROBOT_CENTRIC = false;
     /**
@@ -408,7 +415,7 @@ public class JohnTeleOp extends LinearOpMode {
     private static final String LOG_HEADER = "t_s,shot,x,y,h_deg,aim_deg,target_x,target_y,target_src,"
             + "distance,rpm_target,rpm,flywheel_mode,indexer_step,idx_deg,idx_target_deg,tags,up_cell,hive,up_height_in,tips_seen,watchdog,"
             + "stick_fwd,stick_left,stick_turn,heading_hold_deg,battery_v,cam_x,cam_y,cam_err_in,intake,intake_a_tps,intake_b_tps,buttons,"
-            + "pod_x,pod_y,pp_vx,pp_vy,pp_w_dps,pp_loop_us," + org.firstinspires.ftc.teamcode.John.Pedro.DriveLog.HEADER + ",fourth_ball,ball_alpha,event";
+            + "pod_x,pod_y,pp_vx,pp_vy,pp_w_dps,pp_loop_us," + org.firstinspires.ftc.teamcode.John.Pedro.DriveLog.HEADER + ",fourth_ball,ball_alpha,ball_count,event";
 
     private Follower follower;
     private ForesightConfig foresight;
@@ -759,13 +766,13 @@ public class JohnTeleOp extends LinearOpMode {
             autoCorrect = true;
             kalman.reset();
         }
-        // The START rows: one value per header column (49; path_err_in, head_err_deg, fourth_ball, ball_alpha before the event).
+        // The START rows: one value per header column (50; path_err_in, head_err_deg, fourth_ball, ball_alpha, ball_count before the event).
         // battery_v: the rest voltage from INIT (the flywheel's own reading is still its 12.0 default here)
         Double startVolts = Double.isNaN(restVolts) ? null : restVolts;
         log.row(0.0, shot, start.x(), start.y(), Math.toDegrees(start.heading()), null, null, null, null, null, null,
                 null, null, null, null, tracker.upCellName(), null, null, null, watchdog.state(), null, null, null, null,
                 startVolts, null, null, null, intake.status(), null, null, null,
-                null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null,
+                null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null,
                 String.format(Locale.US, "start %s at %s (%s)%s", red ? "red" : "blue", Drawing.format(start),
                         startFrom == Start.AUTO ? "from the autonomous"
                                 : wallFound != null ? walls.describe(MIN_START_SAMPLES)
@@ -782,7 +789,7 @@ public class JohnTeleOp extends LinearOpMode {
             log.row(0.0, shot, start.x(), start.y(), Math.toDegrees(start.heading()), null, null, null, null, null, null,
                     null, null, null, null, tracker.upCellName(), null, null, null, watchdog.state(), null, null, null, null,
                     startVolts, null, null, null, intake.status(), null, null, null,
-                    null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null,
+                    null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null,
                     String.format(Locale.US, "WARNING at START: the camera has seen no HIVE tag yet (%.1f s of INIT, "
                             + "%d frames)", initTimer.seconds(), initFrames));
         }
@@ -800,7 +807,7 @@ public class JohnTeleOp extends LinearOpMode {
             }
             boolean fourthIn = fourthBall.update();   // reads the sensor at most every READ_MS (about 7 ms a read)
             if (light != null) {
-                light.set(fourthIn ? FOURTH_BALL_COLOR : fourthBall.passing() ? PASSING_BALL_COLOR : StatusLights.Color.OFF);
+                light.set(ballColor(fourthBall));
             }
             String intakeReset = intake.update();
             if (intakeReset != null) {
@@ -1409,6 +1416,11 @@ public class JohnTeleOp extends LinearOpMode {
             boolean feeding = INTAKE_WHILE_FIRING && !Double.isNaN(shooter.openSeconds());   // gate open: feed it
             double intakePower = gamepad1.b && !gateService ? -Intake.POWER : intakeOn || feeding ? Intake.POWER : 0.0;
             intake.set(intakePower);
+            if (!Double.isNaN(shooter.openSeconds())) {
+                fourthBall.resetCount();   // the gate is open: the volley empties the launcher
+            } else if (intakePower < 0) {
+                fourthBall.countUnknown();   // reversed: balls may have left
+            }
 
             prof.lap("shooter");
             // ---- Telemetry, Dashboard, log ----
@@ -1441,6 +1453,8 @@ public class JohnTeleOp extends LinearOpMode {
             }
             if (fourthIn) {
                 telemetry.addLine("4TH BALL IN (launcher full)");
+            } else if (fourthBall.count() > 0) {
+                telemetry.addLine("Balls: " + fourthBall.count() + " (estimate)");
             }
             if (driveAim) {
                 telemetry.addLine(">>> AIMING WHILE DRIVING: stop to fire");
@@ -1541,7 +1555,8 @@ public class JohnTeleOp extends LinearOpMode {
                     pods[0], pods[1], pods[2], pods[3], pods[4], pods[5],
                     drv[0], drv[1], drv[2], drv[3], drv[4], drv[5],
                     fourthBall.isConfigured() ? (fourthIn ? 1 : fourthBall.passing() ? 2 : 0) : null,   // 2: passing
-                    Double.isNaN(fourthBall.alpha()) ? null : fourthBall.alpha(), event);   // the last raw reading
+                    Double.isNaN(fourthBall.alpha()) ? null : fourthBall.alpha(),   // the last raw reading
+                    fourthBall.isConfigured() ? fourthBall.count() : null, event);   // -1: unknown, 4: full
             prof.lap("log");
             prof.end();
         }
@@ -1553,6 +1568,18 @@ public class JohnTeleOp extends LinearOpMode {
         log.close();
         vlog.close();
         watchdog.close();
+    }
+
+    /** The status light for the ball count (see FOURTH_BALL_COLOR). */
+    private static StatusLights.Color ballColor(FourthBallSensor s) {
+        switch (s.count()) {
+            case 4: return FOURTH_BALL_COLOR;
+            case 3: return THREE_BALLS_COLOR;
+            case 2: return TWO_BALLS_COLOR;
+            case 1: return ONE_BALL_COLOR;
+            case 0: return StatusLights.Color.OFF;
+            default: return s.passing() ? PASSING_BALL_COLOR : StatusLights.Color.OFF;
+        }
     }
 
     // =========================================================================

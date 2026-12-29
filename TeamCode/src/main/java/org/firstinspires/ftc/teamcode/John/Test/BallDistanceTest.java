@@ -48,8 +48,9 @@ import java.util.Locale;
  * the color channels are logged too. Each I2C read takes a few ms: read_ms per sensor is logged.
  *
  * The Color Test also runs the 4th-ball detector (FourthBallSensor, tunable as JohnFourthBall) on the alpha it
- * reads and shows it on the status light (StatusLights, servo port 0): GREEN = 4th ball there, BLUE = a ball
- * passing (in view, not held long enough), off = none; the
+ * reads and shows the ball count on the status light (StatusLights, servo port 0), as the TeleOp: off 0, violet
+ * 1, orange 2, yellow 3, green the 4th ball; count unknown (at the start: gamepad1 Y sets it to 0 with the
+ * launcher empty): a blue flash per ball seen. Taking the 4th off restarts the count at 0; the
  * screen, the loop log (fourth) and Dashboard (g_fourth) show it too. No light configured: screen only.
  *
  * Logs (/sdcard/FIRST/john_v3_logs): r<run>_john_ball_distance_<time>.csv every loop,
@@ -162,6 +163,7 @@ public class BallDistanceTest extends LinearOpMode {
                 if (gamepad1.dpadUpWasPressed()) balls = Math.min(MAX_BALLS, balls + 1);
                 if (gamepad1.dpadDownWasPressed()) balls = Math.max(0, balls - 1);
                 if (gamepad1.xWasPressed()) resetMinMax(liveMin, liveMax);
+                if (gamepad1.yWasPressed()) fourth.resetCount();   // launcher empty: count from 0
                 if (gamepad1.bWasPressed() && !samples.isEmpty()) {
                     Sample gone = samples.remove(samples.size() - 1);
                     note = "deleted the sample at " + gone.balls + " balls (still in the log file)";
@@ -244,12 +246,19 @@ public class BallDistanceTest extends LinearOpMode {
     /** The 4th-ball detector on this loop's alpha (Color Test only): the light, a screen line, Dashboard. */
     private void showFourth(FourthBallSensor fourth, StatusLights light, double[] r, boolean colorOnly) {
         if (!colorOnly || Double.isNaN(r[7])) return;
+        boolean wasPresent = fourth.present();
         boolean present = fourth.accept(r[7]);
-        if (light != null) {
-            light.set(present ? StatusLights.Color.GREEN : fourth.passing() ? StatusLights.Color.BLUE : StatusLights.Color.OFF);
+        if (wasPresent && !present) {
+            fourth.resetCount();   // the 4th taken off: start counting again (the TeleOp resets at each volley)
         }
-        telemetry.addData("4th ball", "%s   (alpha %.3f; on >= %.2f for %.1f s, off < %.2f x%d)",
-                present ? "YES" : "no", r[7], FourthBallSensor.ON_ALPHA, FourthBallSensor.ON_HOLD_MS / 1000.0,
+        if (light != null) {
+            int n = fourth.count();
+            light.set(n == 4 ? StatusLights.Color.GREEN : n == 3 ? StatusLights.Color.YELLOW
+                    : n == 2 ? StatusLights.Color.ORANGE : n == 1 ? StatusLights.Color.VIOLET
+                    : fourth.passing() ? StatusLights.Color.BLUE : StatusLights.Color.OFF);
+        }
+        telemetry.addData("4th ball", "%s, count %s   (alpha %.3f; on >= %.2f for %.1f s, off < %.2f x%d)",
+                present ? "YES" : "no", fourth.count() < 0 ? "unknown (Y: 0)" : String.valueOf(fourth.count()), r[7], FourthBallSensor.ON_ALPHA, FourthBallSensor.ON_HOLD_MS / 1000.0,
                 FourthBallSensor.OFF_ALPHA, FourthBallSensor.CONFIRM);
         dash.addData("g_fourth", present ? 1 : 0);
     }
