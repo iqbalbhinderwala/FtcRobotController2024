@@ -14,7 +14,6 @@
             <goBILDA5201SeriesMotor name="backRight" port="3" />
             <ControlHubImuBHI260AP name="imu" port="0" bus="0" />
             <goBILDAPinpoint name="pinpoint" port="0" bus="1" />
-            <REV_VL53L0X_RANGE_SENSOR name="ballDistA" port="0" bus="2" />
             <RevColorSensorV3 name="ballColor" port="0" bus="3" />
             <Servo name="light" port="0" />
             <Servo name="defender" port="5" />
