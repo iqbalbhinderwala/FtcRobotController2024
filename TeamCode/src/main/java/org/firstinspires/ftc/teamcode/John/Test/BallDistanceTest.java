@@ -255,7 +255,7 @@ public class BallDistanceTest extends LinearOpMode {
         }
         telemetry.addData("4th ball", "%s, count %s   (alpha %.3f; on >= %.2f for %.1f s, off < %.2f x%d)",
                 present ? "YES" : "no", fourth.count() < 0 ? "unknown (Y: 0)" : String.valueOf(fourth.count()), r[7], FourthBallSensor.ON_ALPHA, FourthBallSensor.ON_HOLD_MS / 1000.0,
-                FourthBallSensor.OFF_ALPHA, FourthBallSensor.CONFIRM);
+                FourthBallSensor.OFF_ALPHA, FourthBallSensor.END_READINGS);
         dash.addData("g_fourth", present ? 1 : 0);
     }
 

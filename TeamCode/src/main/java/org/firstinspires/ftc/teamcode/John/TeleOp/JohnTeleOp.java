@@ -1431,9 +1431,6 @@ public class JohnTeleOp extends LinearOpMode {
             if (volleyCount != null) {
                 event = event == null ? volleyCount : event + "; " + volleyCount;
             }
-            if (!gateOpen && manualReverse) {
-                fourthBall.countUnknown();   // reversed by hand: balls may have left (the full reverse keeps 4)
-            }
             AutoSettings.saveBallCount(blackboard, fourthBall.count());
 
             prof.lap("shooter");
