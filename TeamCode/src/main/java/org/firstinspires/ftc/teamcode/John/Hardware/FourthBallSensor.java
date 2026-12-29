@@ -1,6 +1,7 @@
 package org.firstinspires.ftc.teamcode.John.Hardware;
 
 import com.acmerobotics.dashboard.config.Config;
+import com.qualcomm.hardware.broadcom.BroadcomColorSensor;
 import com.qualcomm.robotcore.hardware.HardwareMap;
 import com.qualcomm.robotcore.hardware.NormalizedColorSensor;
 
@@ -12,8 +13,10 @@ import com.qualcomm.robotcore.hardware.NormalizedColorSensor;
  *
  * Present once alpha has stayed at or above ON_ALPHA for ON_HOLD_MS (every new value in that time; one under
  * ON_ALPHA starts it over); gone after CONFIRM new values in a row under OFF_ALPHA (between the two: no
- * change). The sensor measures every 100 ms and a read costs about 7 ms of the loop, so update() reads at most
- * every READ_MS.
+ * change). The sensor measures every MEASURE_MS and a read costs about 7 ms of the loop, so update() reads at most
+ * every READ_MS. MEASURE_MS: 50 since 2026-12-28 (the SDK's default is 100: balls in view for 0.03-0.16 s could
+ * pass between two measurements); each measurement is as long as before, so the alpha levels are the same. The
+ * rules that count readings (CONFIRM, END_READINGS) now take about half the time. The logs quoted below are at 100.
  *
  * ON_HOLD_MS: the balls on their way to the launcher pass the sensor too. 2026-12-28 r4158 (TeleOp, 610 s, the
  * earlier rule of 2 values in a row): 71 times on, 50 of them under 1 s (passing balls: 0.16-0.52 s, a few
@@ -64,6 +67,8 @@ public class FourthBallSensor {
     /** With 3 passes counted: this many new readings in view = the 4th ball. */
     public static int FOURTH_READINGS = 1;
     public static double READ_MS = 50;
+    /** How often the sensor measures: 25, 50 or 100 ms (the SDK's default). Set at INIT. */
+    public static int MEASURE_MS = 50;
 
     private final NormalizedColorSensor sensor;
     private boolean present;
@@ -88,6 +93,18 @@ public class FourthBallSensor {
 
     public FourthBallSensor(NormalizedColorSensor sensor) {
         this.sensor = sensor;
+        setMeasureRate();
+    }
+
+    /** MEASURE_MS into the sensor; everything else stays as the SDK sets it up. */
+    private void setMeasureRate() {
+        if (!(sensor instanceof BroadcomColorSensor)) return;   // not a Color Sensor V3 (or none)
+        BroadcomColorSensor v3 = (BroadcomColorSensor) sensor;
+        BroadcomColorSensor.Parameters p = v3.getParameters();
+        p.lightSensorMeasRate = MEASURE_MS <= 25 ? BroadcomColorSensor.LSMeasurementRate.R25ms
+                : MEASURE_MS <= 50 ? BroadcomColorSensor.LSMeasurementRate.R50ms
+                : BroadcomColorSensor.LSMeasurementRate.R100ms;
+        v3.initialize(p);
     }
 
     public boolean isConfigured() {
