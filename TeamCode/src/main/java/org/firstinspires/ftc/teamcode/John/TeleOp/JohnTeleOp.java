@@ -118,7 +118,8 @@ import java.util.Locale;
  *    heading agrees with the Pinpoint's within KEEP_HEADING_DEG, the Pinpoint heading is kept (more
  *    exact; it keeps tracking even while John is carried) and only the position comes from the tags;
  *    otherwise the vision heading is taken too.
- * From then on (or from the start with AUTO_CORRECT_FROM_START) VISION CORRECTION runs: whenever
+ * From then on (or from the start with AUTO_CORRECT_FROM_START, or with KALMAN_FROM_START, on since
+ * 2026-12-28, from START whenever the start pose is known) VISION CORRECTION runs: whenever
  * John stands still with tags in view, the tags' position goes into a window (CORRECT_WINDOW_MS);
  * every CORRECT_PERIOD_MS the pose moves CORRECT_GAIN of the way to its median, at most
  * CORRECT_MAX_STEP_IN (the tags are noisy: small steps, a median); more than CORRECT_REJECT_IN off
@@ -309,6 +310,14 @@ public class JohnTeleOp extends LinearOpMode {
 
     // ---- Vision correction (after the first re-position) ----
     public static boolean AUTO_CORRECT_FROM_START = false;
+    /**
+     * The Kalman correction (KALMAN_CORRECTION) from START whenever the start pose is known (from the Auto, a
+     * wall or tags), not only after a Back re-position (2026-12-28 r4158: no re-position in 610 s, so no
+     * correction at all; driving along the side wall at 488-495 s left the odometry 9 in off in X, the camera
+     * saw it, and the last volley went from 39.6 in, under the 46 in minimum, while the odometry said 46-47:
+     * 4 of 4 missed). Start still turns it off; Back re-positions as before.
+     */
+    public static boolean KALMAN_FROM_START = true;
     /**
      * The correction as a Kalman filter on the odometry drift (DriftKalman, 2026-12-20; VISION_FUSION.md F4)
      * instead of the window median below: frames while driving too (against the pose when they were taken),
@@ -744,6 +753,10 @@ public class JohnTeleOp extends LinearOpMode {
         // loss, John was elsewhere and field-centric was wrong): warn until a Back re-position
         boolean startUnknown = startFrom == Start.WALL && walls.found(MIN_START_SAMPLES) == null
                 && initVision.size() < MIN_START_SAMPLES && startFix.count() < MIN_START_SAMPLES;
+        if (KALMAN_CORRECTION && KALMAN_FROM_START && !startUnknown) {
+            autoCorrect = true;
+            kalman.reset();
+        }
         // The START rows: one value per header column (48; path_err_in, head_err_deg and fourth_ball before the event).
         // battery_v: the rest voltage from INIT (the flywheel's own reading is still its 12.0 default here)
         Double startVolts = Double.isNaN(restVolts) ? null : restVolts;
@@ -756,7 +769,9 @@ public class JohnTeleOp extends LinearOpMode {
                                 : wallFound != null ? walls.describe(MIN_START_SAMPLES)
                                 : visionStart != null ? "vision pose from " + initVision.size() + " frames"
                                 : startFix.count() >= MIN_START_SAMPLES ? startFix.count() + " tag readings" : "no tag fix",
-                        startUnknown ? "; START POSE UNKNOWN" : "") + "; " + startNote + "; " + Battery.note(restVolts) + "; " + pinpointMemory.note()
+                        startUnknown ? "; START POSE UNKNOWN" : "") + "; vision correction "
+                        + (autoCorrect ? (KALMAN_CORRECTION ? "on (Kalman)" : "on") : "off until a re-position")
+                        + "; " + startNote + "; " + Battery.note(restVolts) + "; " + pinpointMemory.note()
                         + "; gate (deg) after each INIT step: " + gateTrace);
 
         // Warn until the camera has seen a HIVE tag (r3081: an Auto with no tag at all, nothing on screen)
