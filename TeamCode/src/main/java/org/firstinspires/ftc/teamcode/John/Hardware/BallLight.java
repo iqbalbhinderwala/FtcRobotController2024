@@ -7,16 +7,16 @@ import com.qualcomm.robotcore.hardware.HardwareMap;
  * The ball count (FourthBallSensor.count()) on the status light, the same in Auto and TeleOp: off 0,
  * ONE_BALL_COLOR 1, TWO_BALLS_COLOR 2, THREE_BALLS_COLOR 3, FOURTH_BALL_COLOR full (the 4th ball in view).
  * Count unknown: off, with a PASSING_BALL_COLOR flash for each ball the sensor sees. No light configured:
- * nothing happens.
+ * nothing happens. Colors since 2026-12-30: violet, blue, orange, green (3 was yellow, too close to green on the light).
  */
 @Config("JohnBallLight")
 public class BallLight {
 
     public static StatusLights.Color ONE_BALL_COLOR = StatusLights.Color.VIOLET;
-    public static StatusLights.Color TWO_BALLS_COLOR = StatusLights.Color.ORANGE;
-    public static StatusLights.Color THREE_BALLS_COLOR = StatusLights.Color.YELLOW;
+    public static StatusLights.Color TWO_BALLS_COLOR = StatusLights.Color.BLUE;
+    public static StatusLights.Color THREE_BALLS_COLOR = StatusLights.Color.ORANGE;
     public static StatusLights.Color FOURTH_BALL_COLOR = StatusLights.Color.GREEN;
-    public static StatusLights.Color PASSING_BALL_COLOR = StatusLights.Color.BLUE;
+    public static StatusLights.Color PASSING_BALL_COLOR = StatusLights.Color.WHITE;
 
     private StatusLights light;   // null: not configured
 

@@ -50,8 +50,8 @@ import java.util.Locale;
  *
  * The Color Test also runs the 4th-ball detector (FourthBallSensor, tunable as JohnFourthBall) on the alpha it
  * reads and shows the ball count on the status light (StatusLights, servo port 0), as the TeleOp: off 0, violet
- * 1, orange 2, yellow 3, green the 4th ball; count unknown (at the start: gamepad1 Y sets it to 0 with the
- * launcher empty): a blue flash per ball seen. Taking the 4th off restarts the count at 0; the
+ * 1, blue 2, orange 3, green the 4th ball; count unknown (at the start: gamepad1 Y sets it to 0 with the
+ * launcher empty): a white flash per ball seen. Taking the 4th off restarts the count at 0; the
  * screen, the loop log (fourth) and Dashboard (g_fourth) show it too. No light configured: screen only.
  *
  * Logs (/sdcard/FIRST/john_v3_logs): r<run>_john_ball_distance_<time>.csv every loop,
