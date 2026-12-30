@@ -18,8 +18,8 @@ import java.util.Locale;
  * It holds the current position at the aim heading. Once aligned (within AIM_TOLERANCE_DEG and
  * standing still for AIM_SETTLE_MS) the camera, which looks out of the shooter side, sees the CELL:
  * if that moves the target, it re-aims (up to MAX_REFINES times). Aimed at the nominal CELL with no
- * sighting yet, it waits up to VISION_WAIT_MS for one. After AIM_TIMEOUT_MS: AIMED if within
- * AIM_MAX_ERROR_DEG, else FAILED.
+ * sighting yet, it waits up to VISION_WAIT_MS for one. After AIM_TIMEOUT_MS, or stuck just short of
+ * the aim (STUCK_MS): AIMED if within AIM_MAX_ERROR_DEG; else FAILED at the timeout.
  *
  * facingTarget(): a heading function for the drive to the shooting spot, so John turns toward the
  * CELL along the way and arrives aimed (the Aimer then only refines).
@@ -36,6 +36,14 @@ public class Aimer {
     public static double AIM_SETTLE_MS = 150;
     public static double AIM_TIMEOUT_MS = 2500;
     public static double AIM_MAX_ERROR_DEG = 4.0;
+    /**
+     * Stopped (turning slower than STUCK_TURN_DPS) for this long within AIM_MAX_ERROR_DEG but not within
+     * AIM_TOLERANCE_DEG: good enough now, as at the timeout. The motors push too weakly to finish the last
+     * 2 deg. 2026-12-30, 4 TeleOp logs: 6 of 101 aims sat 1.6-2.4 deg off like this, 0.7-2.1 s each, and then
+     * fired at the same error; no other aim met the rule. 0 = off (wait for the timeout).
+     */
+    public static double STUCK_MS = 300;
+    public static double STUCK_TURN_DPS = 2.0;
     public static int MAX_REFINES = 3;
     /**
      * While still turning, follow a camera target that moved by more than half AIM_TOLERANCE_DEG
@@ -49,6 +57,11 @@ public class Aimer {
     public static double VISION_WAIT_MS = 400;
     /** facingTarget(): on the first leg, blend from the start heading over this distance. */
     public static double BLEND_IN = 12.0;
+    /**
+     * ... but over at most this part of the leg, so a short drive finishes the turn too. 2026-12-30: with
+     * 12" always, a 4" drive did a third of its turn; 10 of 61 drives arrived up to 16 deg off for this.
+     */
+    public static double BLEND_MAX_PART = 0.5;
     /** keepAim(): feed only within this of the aim. */
     public static double FIRE_TOLERANCE_DEG = 2.0;
     /**
@@ -72,6 +85,8 @@ public class Aimer {
     private int refines;
     private int retargets;
     private double alignedSinceMs = -1;
+    /** Since when he has stood still short of the aim (STUCK_MS); -1: not. */
+    private double stuckSinceMs = -1;
     private String status = "";
     private String event;
     private boolean onAim = true;
@@ -99,14 +114,15 @@ public class Aimer {
     /**
      * Heading function for a path leg: at each point the shooter points at the target (live, from
      * the tracker). With {@code blendFrom} (the first leg), it turns from that heading over the
-     * first BLEND_IN inches instead of snapping.
+     * first BLEND_IN inches (at most BLEND_MAX_PART of the leg) instead of snapping.
      */
     public Interpolator facingTarget(Double blendFrom) {
         return (curve, t) -> {
             Vector2D p = curve.get(t);
             double h = aimHeading(p.x(), p.y());
-            if (blendFrom != null && BLEND_IN > 0) {
-                double w = Math.min(1.0, Math.max(0.0, t) * curve.length() / BLEND_IN);
+            double blendIn = Math.min(BLEND_IN, BLEND_MAX_PART * curve.length());
+            if (blendFrom != null && blendIn > 0) {
+                double w = Math.min(1.0, Math.max(0.0, t) * curve.length() / blendIn);
                 h = normalize(blendFrom + w * normalize(h - blendFrom));
             }
             return h;
@@ -156,6 +172,7 @@ public class Aimer {
         refines = 0;
         retargets = 0;
         alignedSinceMs = -1;
+        stuckSinceMs = -1;
         timer.reset();
         status = "turning";
         return String.format(Locale.US, "aim at the %s CELL: %.1f deg (%s)", tracker.upCellName(),
@@ -179,6 +196,7 @@ public class Aimer {
                 double change = Math.abs(normalize(newAim - aimPose.heading()));
                 if (change > Math.toRadians(AIM_TOLERANCE_DEG) / 2.0) {
                     retargets++;
+                    stuckSinceMs = -1;
                     aimPose = aimPose.withHeading(newAim);
                     follower.hold(aimPose);
                     event = String.format(Locale.US, "retarget %d mid-turn: aim %.1f deg (%.1f deg change, %s)",
@@ -209,11 +227,20 @@ public class Aimer {
             event = status;
             return Result.AIMED;
         }
-        if (now >= AIM_TIMEOUT_MS) {
+        boolean stopped = !aligned && error <= Math.toRadians(AIM_MAX_ERROR_DEG) && tracker.still()
+                && Math.abs(follower.velocity().omega) < Math.toRadians(STUCK_TURN_DPS);
+        if (!stopped) {
+            stuckSinceMs = -1;
+        } else if (stuckSinceMs < 0) {
+            stuckSinceMs = now;
+        }
+        boolean stuck = STUCK_MS > 0 && stopped && now - stuckSinceMs >= STUCK_MS;
+        if (stuck || now >= AIM_TIMEOUT_MS) {
             if (error <= Math.toRadians(AIM_MAX_ERROR_DEG)) {
                 fireToleranceRad = Math.max(Math.toRadians(FIRE_TOLERANCE_DEG),
                         Math.min(Math.toRadians(AIM_MAX_ERROR_DEG), error + Math.toRadians(FIRE_MARGIN_AFTER_TIMEOUT_DEG)));
-                status = String.format(Locale.US, "aim timeout, %.1f deg off: good enough (fires within %.1f)",
+                status = String.format(Locale.US, "aim %s, %.1f deg off: good enough (fires within %.1f)",
+                        stuck ? "stuck" : "timeout",
                         Math.toDegrees(error), Math.toDegrees(fireToleranceRad));
                 event = status;
                 return Result.AIMED;

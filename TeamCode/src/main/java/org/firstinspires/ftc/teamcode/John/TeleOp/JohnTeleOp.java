@@ -102,7 +102,7 @@ import java.util.Locale;
  *    HIVE frame if needed (MOVE_SPEED_IPS), the shooter turning toward the CELL on the way
  *    (Aimer.facingTarget). Blocked or pushed on the way (PathWatcher), it stops.
  *    The flywheel spins up when the shot starts, or earlier: PRE-SPIN keeps it at speed while John is
- *    in or near the shooting zone of either CELL (PRESPIN_IN_ZONE).
+ *    in or near the shooting zone of either CELL with PRESPIN_MIN_BALLS or more (PRESPIN_IN_ZONE).
  *  - Aimer refines with the camera, then Shooter fires a volley at the speed for the distance (plus
  *    the dpad trim), with the indexer's jam handling. Knocked off aim during the volley, it holds
  *    fire until back on aim; pushed away, it aims again from there (Aimer.keepAim).
@@ -158,7 +158,7 @@ import java.util.Locale;
  *                          GATE_SERVICE_POWER), watch it; Y: it is CLOSED (vertical down) here, zero it;
  *                          B: leave, zero unchanged. Driving goes on (no turn stick, no shots, no B
  *                          intake reverse meanwhile). See Indexer, GATE ZERO.
- *   X                      flywheel pre-spin on / off (off at the start; see PRESPIN_IN_ZONE)
+ *   X                      flywheel pre-spin on / off (on at the start; see PRESPIN_IN_ZONE)
  *   left trigger           sticks linear / curved (linear at the start; see CURVED_DRIVE)
  *   right trigger          defender brace: a short press (let go within DEFENDER_BLOCK_HOLD_MS) folds it
  *                          OUT / in (from BLOCK: out); held DEFENDER_BLOCK_HOLD_MS: BLOCK (straight up,
@@ -376,8 +376,14 @@ public class JohnTeleOp extends LinearOpMode {
      * inside the zone John had been there 1.5 s or more). Either CELL: it does not depend on the camera
      * knowing which is up, and covers the moment after a tip. Holding speed takes about 2.3 A.
      */
-    /** Off at the start (2026-11-07); X toggles it during the match. */
-    public static boolean PRESPIN_IN_ZONE = false;
+    /** On at the start since 2026-12-30, with PRESPIN_MIN_BALLS (off 2026-11-07); X toggles it during the match. */
+    public static boolean PRESPIN_IN_ZONE = true;
+    /**
+     * ... only with at least this many balls (the ball count; unknown counts as enough). Replayed on r4199: with
+     * 2, 2 of 49 volleys still wait for the flywheel (11 without pre-spin), for about half the extra running
+     * time of the zone alone. 0 = the zone alone.
+     */
+    public static int PRESPIN_MIN_BALLS = 2;
     /** "Near": this much closer than the zone's minimum distance / wider than its angle still counts. */
     public static double PRESPIN_MARGIN_IN = 6.0;
     public static double PRESPIN_MARGIN_DEG = 10.0;
@@ -1413,7 +1419,7 @@ public class JohnTeleOp extends LinearOpMode {
                 PRESPIN_IN_ZONE = !PRESPIN_IN_ZONE;
                 event = "flywheel pre-spin " + (PRESPIN_IN_ZONE ? "ON" : "OFF") + " (X)";
             }
-            String spinEvent = updatePrespin(pose, watchdog.lost(), clock.seconds());
+            String spinEvent = updatePrespin(pose, watchdog.lost(), fourthBall.count(), clock.seconds());
             if (spinEvent != null) {
                 event = event == null ? spinEvent : event + "; " + spinEvent;
             }
@@ -1724,12 +1730,13 @@ public class JohnTeleOp extends LinearOpMode {
     }
 
     /**
-     * Pre-spin: on while John is in or near the shooting zone of either CELL of our HIVE (PRESPIN_IN_ZONE),
-     * and PRESPIN_HOLD_S after leaving it; off once the odometry is LOST. Returns an event when it changes.
+     * Pre-spin: on while John is in or near the shooting zone of either CELL of our HIVE (PRESPIN_IN_ZONE)
+     * with PRESPIN_MIN_BALLS or more ({@code balls}; negative: unknown, taken as enough), and PRESPIN_HOLD_S
+     * after that; off once the odometry is LOST. Returns an event when it changes.
      */
-    private String updatePrespin(Pose pose, boolean noOdometry, double nowS) {
+    private String updatePrespin(Pose pose, boolean noOdometry, int balls, double nowS) {
         boolean near = false;
-        if (PRESPIN_IN_ZONE && !noOdometry) {
+        if (PRESPIN_IN_ZONE && !noOdometry && (balls < 0 || balls >= PRESPIN_MIN_BALLS)) {
             double y = HiveTags.hiveY(red);
             for (boolean audience : new boolean[]{true, false}) {
                 near |= ShootingZone.problem(pose.x(), pose.y(), HiveTags.cellX(audience, true), y, audience,
@@ -1744,7 +1751,8 @@ public class JohnTeleOp extends LinearOpMode {
             return null;
         }
         prespin = on;
-        return on ? "flywheel pre-spin: in the shooting zone" : "flywheel pre-spin off: out of the zone";
+        return on ? "flywheel pre-spin: near the shooting zone, balls " + (balls < 0 ? "unknown" : balls)
+                : "flywheel pre-spin off";
     }
 
     private String startAim() {
