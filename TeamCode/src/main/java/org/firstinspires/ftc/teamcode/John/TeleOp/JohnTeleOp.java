@@ -732,6 +732,11 @@ public class JohnTeleOp extends LinearOpMode {
             tracker.setUpAudience(autoUpAudience);
         }
         aimer = new Aimer(follower, tracker, camera.available());
+        aimer.holdWhereStopped((x, y) -> {   // A pressed while moving: aim from where John stops, if in range
+            double[] t = zoneTarget();
+            return ShootingZone.problem(x, y, t[0], t[1], tracker.upAudience(),
+                    ZONE_TOLERANCE_IN, ZONE_TOLERANCE_DEG) == null;
+        });
         gamepad1.resetEdgeDetection();
         ElapsedTime clock = new ElapsedTime();
         VisionLog vlog = new VisionLog("teleop");   // camera input + the vision correction's decisions

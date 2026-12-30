@@ -10,12 +10,14 @@ import com.qualcomm.robotcore.util.ElapsedTime;
 import org.firstinspires.ftc.teamcode.John.Vision.CellTracker;
 
 import java.util.Locale;
+import java.util.function.BiPredicate;
 
 /**
  * Turns John in place so the shooter points at the up CELL (CellTracker), used by the autonomous
  * and the TeleOp. start(), then update() every loop until it says AIMED or FAILED.
  *
- * It holds the current position at the aim heading. Once aligned (within AIM_TOLERANCE_DEG and
+ * It holds the current position at the aim heading; begun while still moving, the place where John stops
+ * (holdWhereStopped(), TeleOp only). Once aligned (within AIM_TOLERANCE_DEG and
  * standing still for AIM_SETTLE_MS) the camera, which looks out of the shooter side, sees the CELL:
  * if that moves the target, it re-aims (up to MAX_REFINES times). Aimed at the nominal CELL with no
  * sighting yet, it waits up to VISION_WAIT_MS for one. After AIM_TIMEOUT_MS, or stuck just short of
@@ -75,6 +77,17 @@ public class Aimer {
     /** keepAim(): pushed farther than this from the held spot, aim again from there. */
     public static double HOLD_SHIFT_IN = 2.0;
 
+    /**
+     * holdWhereStopped(): an aim begun at this speed or faster holds the place where John STOPS, not where the
+     * aim began. 2026-12-30, 4 TeleOp logs: 31 of 101 aims began at 10-45 in/s; he slid 1-12 in past the held
+     * spot, stopped, and drove back to it before firing (about 0.6 s each). 0 or less = off.
+     */
+    public static double SLIDE_MIN_IPS = 10.0;
+    /** The slide is over once slower than this in the direction he was going... */
+    public static double SLIDE_DONE_IPS = 2.0;
+    /** ... or after this long (pushed by a robot, not sliding: hold then). The slides took 0.10-0.62 s. */
+    public static double SLIDE_MAX_MS = 800;
+
     public enum Result { AIMING, AIMED, FAILED }
 
     private final Follower follower;
@@ -87,6 +100,11 @@ public class Aimer {
     private double alignedSinceMs = -1;
     /** Since when he has stood still short of the aim (STUCK_MS); -1: not. */
     private double stuckSinceMs = -1;
+    /** Where the held spot may follow the slide (field x, y); null: hold where the aim began. */
+    private BiPredicate<Double, Double> slideZone;
+    /** The slide still going on: its direction (unit vector), and where the aim began. */
+    private boolean sliding;
+    private double slideX, slideY, slideFromX, slideFromY;
     private String status = "";
     private String event;
     private boolean onAim = true;
@@ -98,6 +116,14 @@ public class Aimer {
         this.follower = follower;
         this.tracker = tracker;
         this.camera = camera;
+    }
+
+    /**
+     * From now on, an aim begun while moving (SLIDE_MIN_IPS) holds the place where John stops, as long as
+     * {@code inZone} accepts it; outside, the last accepted place (at first where the aim began).
+     */
+    public void holdWhereStopped(BiPredicate<Double, Double> inZone) {
+        slideZone = inZone;
     }
 
     /** Robot heading that points the shooter from {@code from} at the target (plus the trim). */
@@ -174,6 +200,15 @@ public class Aimer {
         alignedSinceMs = -1;
         stuckSinceMs = -1;
         timer.reset();
+        double vx = follower.velocity().vx, vy = follower.velocity().vy;
+        double speed = Math.hypot(vx, vy);
+        sliding = slideZone != null && SLIDE_MIN_IPS > 0 && speed >= SLIDE_MIN_IPS;
+        if (sliding) {
+            slideX = vx / speed;
+            slideY = vy / speed;
+            slideFromX = here.x();
+            slideFromY = here.y();
+        }
         status = "turning";
         return String.format(Locale.US, "aim at the %s CELL: %.1f deg (%s)", tracker.upCellName(),
                 Math.toDegrees(aimPose.heading()), tracker.source());
@@ -186,6 +221,9 @@ public class Aimer {
             return Result.FAILED;
         }
         Pose pose = follower.pose();
+        if (sliding) {
+            followSlide(pose);
+        }
         double error = Math.abs(normalize(aimPose.heading() - pose.heading()));
         boolean aligned = error <= Math.toRadians(AIM_TOLERANCE_DEG) && tracker.still();
         double now = timer.milliseconds();
@@ -250,6 +288,21 @@ public class Aimer {
             return Result.FAILED;
         }
         return Result.AIMING;
+    }
+
+    /** Still sliding: hold where he is now (if in the zone), so he does not drive back once stopped. */
+    private void followSlide(Pose pose) {
+        if (slideZone.test(pose.x(), pose.y())) {
+            aimPose = new Pose(pose.x(), pose.y(), aimHeading(pose));
+            follower.hold(aimPose);
+        }
+        double along = follower.velocity().vx * slideX + follower.velocity().vy * slideY;
+        if (along <= SLIDE_DONE_IPS || timer.milliseconds() >= SLIDE_MAX_MS) {
+            sliding = false;
+            event = String.format(Locale.US, "slid %.1f in in %.0f ms: holding %.1f in from where the aim began",
+                    Math.hypot(pose.x() - slideFromX, pose.y() - slideFromY), timer.milliseconds(),
+                    Math.hypot(aimPose.x() - slideFromX, aimPose.y() - slideFromY));
+        }
     }
 
     /** The pose being held (null before start()). */
