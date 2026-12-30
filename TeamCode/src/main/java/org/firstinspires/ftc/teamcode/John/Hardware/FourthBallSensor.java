@@ -14,7 +14,9 @@ import com.qualcomm.robotcore.hardware.NormalizedColorSensor;
  * PRESS / RELEASE (2026-12-29): the sensor works like a button. Press: the first new value at or above ON_ALPHA.
  * Release: END_READINGS new values in a row under OFF_ALPHA (so a flicker is not two balls; between the two levels: no
  * change). The sensor measures every MEASURE_MS and a read costs about 7 ms of the loop, so update() reads at most
- * every READ_MS. MEASURE_MS: 50 since 2026-12-28 (the SDK's default is 100: balls in view for 0.03-0.16 s could
+ * every READ_MS. MEASURE_MS: 25 since 2026-12-29, on trial (at 50, r4199, 11 of 34
+ * full loads missed a ball that came in almost touching the next; with an 18 ms loop it is read every ~36 ms); 50
+ * from 2026-12-28 (the SDK's default is 100: balls in view for 0.03-0.16 s could
  * pass between two measurements); each measurement is as long as before, so the alpha levels are the same. The logs
  * quoted below are at 100.
  *
@@ -64,9 +66,9 @@ public class FourthBallSensor {
      * are out in 1.41-1.63 s; in r4191 six volleys of 4, open 1.80-1.98 s, would have left 1 or 2 on the count).
      */
     public static double FULL_VOLLEY_S = 1.7;
-    public static double READ_MS = 50;
+    public static double READ_MS = 25;
     /** How often the sensor measures: 25, 50 or 100 ms (the SDK's default). Set at INIT. */
-    public static int MEASURE_MS = 50;
+    public static int MEASURE_MS = 25;
     /**
      * One I2C read per reading instead of the SDK's two (it first asks if there is a new measurement; here a repeated
      * value is ignored anyway). 2026-12-30: the two cost about 7 ms, 2.3 ms per loop on average (r4201). Same alpha.
