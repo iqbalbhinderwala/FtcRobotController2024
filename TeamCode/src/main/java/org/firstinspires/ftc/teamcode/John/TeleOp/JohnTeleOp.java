@@ -163,7 +163,8 @@ import java.util.Locale;
  *   right trigger          defender brace: a short press (let go within DEFENDER_BLOCK_HOLD_MS) folds it
  *                          OUT / in (from BLOCK: out); held DEFENDER_BLOCK_HOLD_MS: BLOCK (straight up,
  *                          Defender.BLOCK_POSITION). In BLOCK, A (a shot) folds it OUT first: straight up it
- *                          would block the balls. It is not
+ *                          would block the balls. Ignored while the gate is open (a volley); the
+ *                          gate waits while the brace swings (Defender.MOVE_MS). It is not
  *                          held once there (Defender.RELAX_AFTER_MOVE). Nothing moves until pressed
  *
  * ROBOT_CENTRIC (off by default; field-centric is preferred): the left stick drives relative to the robot, "forward" toward the intake
@@ -875,6 +876,12 @@ public class JohnTeleOp extends LinearOpMode {
                 defenderPress.reset();
                 defenderHeldDone = false;
             }
+            // Gate open: this press does nothing, also if let go later. 2026-12-29, r4199 378.3 s: folded out as
+            // the gate opened, the brace swung through the first balls of the volley.
+            if ((defenderTrigger || defenderTriggerDown) && !defenderHeldDone && !Double.isNaN(shooter.openSeconds())) {
+                defenderHeldDone = true;
+                event = "defender: right trigger ignored (gate open)";
+            }
             if (defenderTrigger && !defenderHeldDone && defenderPress.milliseconds() >= DEFENDER_BLOCK_HOLD_MS) {
                 defender.block();
                 defenderOut = true;
@@ -898,6 +905,7 @@ public class JohnTeleOp extends LinearOpMode {
                 event = "defender OUT (A: BLOCK would stop the shots)";
             }
             defender.update();
+            shooter.holdGate(defender.isMoving());   // no balls into a swinging brace
             if (gamepad1.leftStickButtonWasPressed()) {
                 forwardIsB = !forwardIsB;
                 event = "forward = intake " + (forwardIsB ? "B" : "A");

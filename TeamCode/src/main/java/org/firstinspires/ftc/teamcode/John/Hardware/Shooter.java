@@ -157,6 +157,7 @@ public class Shooter {
     private String event;
     /** GATE: the prong has opened in this volley (balls went). */
     private boolean opened;
+    private boolean gateHeld;
     private final ElapsedTime openTimer = new ElapsedTime();
 
     public Shooter(HardwareMap hardwareMap) {
@@ -219,6 +220,11 @@ public class Shooter {
     /** Hold the next ball while true (the volley goes on when false again). */
     public void setPaused(boolean paused) {
         this.paused = paused;
+    }
+
+    /** Do not open the gate yet (the defender brace is swinging through the shots); an open gate stays open. */
+    public void holdGate(boolean hold) {
+        gateHeld = hold;
     }
 
     public void cancel() {
@@ -312,7 +318,7 @@ public class Shooter {
         }
         boolean fastButClose = above && flywheel.within(tolerance);
         boolean spare = stepsDone >= BALLS_PER_VOLLEY && flywheel.within(tolerance, Double.POSITIVE_INFINITY);
-        boolean ready = !paused
+        boolean ready = !paused && !gateHeld
                 && (flywheel.closedLoop() ? inWindow || spare || (fastButClose && aboveMs >= FIRE_ABOVE_WAIT_MS)
                 : flywheel.onSeconds() * 1000.0 >= OPEN_LOOP_SPIN_UP_MS);
         switch (feed) {

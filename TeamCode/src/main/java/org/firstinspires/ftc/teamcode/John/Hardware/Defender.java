@@ -153,6 +153,11 @@ public class Defender {
         servo.setPosition(p);
     }
 
+    /** Commanded less than MOVE_MS ago: on its way (between stowed and deployed it crosses the shots). */
+    public boolean isMoving() {
+        return !Double.isNaN(position) && sinceMove.milliseconds() < MOVE_MS;
+    }
+
     /** Last commanded position, NaN before the first. */
     public double position() {
         return position;
