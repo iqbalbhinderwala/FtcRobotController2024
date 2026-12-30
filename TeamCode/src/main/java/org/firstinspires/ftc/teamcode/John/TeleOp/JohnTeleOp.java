@@ -403,6 +403,12 @@ public class JohnTeleOp extends LinearOpMode {
      * intakes go back to pulling in as soon as the launcher is not full; the toggle (intakeOn) is kept.
      */
     public static boolean REVERSE_WHEN_FULL = true;
+    /**
+     * REVERSE_WHEN_FULL waits until the 4th ball has been in view this long. 2026-12-29, r4199 (no wait): 22 of 51
+     * reverses were for a ball only passing by; 19 of them started at its first reading and it was gone within
+     * 0.11-0.52 s. A real 4th ball stays until the volley.
+     */
+    public static double REVERSE_DELAY_MS = 500;
 
     private enum Shot { IDLE, MOVE, AIM, FIRE }
 
@@ -1417,7 +1423,8 @@ public class JohnTeleOp extends LinearOpMode {
             // B held reverses (e.g. to clear a ball).
             boolean feeding = INTAKE_WHILE_FIRING && !Double.isNaN(shooter.openSeconds());   // gate open: feed it
             boolean manualReverse = gamepad1.b && !gateService;
-            boolean autoReverse = REVERSE_WHEN_FULL && intakeOn && !feeding && !manualReverse && fourthBall.present();
+            boolean autoReverse = REVERSE_WHEN_FULL && intakeOn && !feeding && !manualReverse && fourthBall.present()
+                    && fourthBall.heldMs() >= REVERSE_DELAY_MS;
             if (autoReverse != fullReverse) {
                 fullReverse = autoReverse;
                 String e = autoReverse ? "launcher full (4 balls): intakes in reverse" : "intakes forward again (not full)";

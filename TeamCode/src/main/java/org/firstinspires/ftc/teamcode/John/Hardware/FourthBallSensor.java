@@ -156,6 +156,11 @@ public class FourthBallSensor {
         return present;
     }
 
+    /** How long the ball now in view has been there (ms); 0 with none in view. */
+    public double heldMs() {
+        return pressed ? (System.nanoTime() - pressedNs) / 1e6 : 0;
+    }
+
     /** Balls counted past the sensor since the last volley (0-3), 4 with the 4th in view; -1: unknown (or no sensor). */
     public int count() {
         return sensor == null ? -1 : present ? 4 : count;
