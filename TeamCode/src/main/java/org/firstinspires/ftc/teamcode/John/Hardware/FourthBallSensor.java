@@ -28,9 +28,10 @@ import com.qualcomm.robotcore.hardware.NormalizedColorSensor;
  *  - Reversing the intakes changes nothing, for the same reason: what the sensor has seen stays in.
  *
  * SHOTS (volley(), every loop): while the gate is open each flywheel dip (more than SHOT_DIP_RPM under the
- * target, after being within SHOT_REARM_RPM) takes one ball off the count, so the light counts down. Two balls
- * often leave 0.2 s apart as one dip (r4179 / r4171: 3 dips for most volleys of 4), so when the gate closes a
- * volley open FULL_VOLLEY_S or more (or with as many dips as balls) empties the count; a shorter one (A let go)
+ * target, after being within SHOT_REARM_RPM) takes one ball off the count, so the light counts down. Ball 2 comes
+ * about 0.17 s after ball 1, before the flywheel is back near the target, so a new fall of SHOT_AGAIN_RPM after a rise
+ * of SHOT_RISE_RPM is a shot too (2026-12-30; four TeleOps of 12-28 / 12-29: 4 shots in 54 of 57 volleys of 4, was 8,
+ * and no change with 3 balls or fewer). When the gate closes a volley open FULL_VOLLEY_S or more (or with as many dips as balls) empties the count; a shorter one (A let go)
  * leaves the start count minus the dips, 3 at most. The ball sensor is ignored while the gate is open. startWith()
  * sets the count at the start: the Auto starts with its preload and hands its count to the TeleOp
  * (AutoSettings.saveBallCount); without an Auto it is unknown until the first volley. passing(): a ball in view but
@@ -52,8 +53,12 @@ public class FourthBallSensor {
     public static double KNOWN_HOLD_MS = 1000;
     /** A shot: the flywheel this far under its target while the gate is open ... */
     public static double SHOT_DIP_RPM = 170;
-    /** ... after being back within this (the next dip counts only after a recovery). */
+    /** ... after being back within this; or, without that, after the two below. */
     public static double SHOT_REARM_RPM = 90;
+    /** The next ball before the flywheel has recovered: up by this much from the bottom of the dip ... */
+    public static double SHOT_RISE_RPM = 60;
+    /** ... then down again by this much (and still more than SHOT_DIP_RPM under the target). */
+    public static double SHOT_AGAIN_RPM = 100;
     /**
      * The gate open this long: the volley emptied the launcher, whatever the dips say. 2026-12-29: 2.0 -> 1.7 (4 balls
      * are out in 1.41-1.63 s; in r4191 six volleys of 4, open 1.80-1.98 s, would have left 1 or 2 on the count).
@@ -79,7 +84,9 @@ public class FourthBallSensor {
     private boolean inVolley;             // the gate is open
     private int volleyStart = -1;         // the count when the gate opened (4: full), -1: unknown
     private int shots;                    // flywheel dips in this volley
-    private boolean shotArmed;
+    private boolean shotArmed;            // back near the target: the next dip is a shot
+    private double dipBottom;             // the most RPM under the target since the last shot (NaN: no shot yet)
+    private double partPeak;              // partly recovered: the least RPM under the target since (NaN: not)
     private double openSeconds;
     private long lastReadNs;
 
@@ -218,15 +225,17 @@ public class FourthBallSensor {
                 volleyStart = count();
                 shots = 0;
                 shotArmed = belowRpm < SHOT_REARM_RPM;
+                dipBottom = Double.NaN;
+                partPeak = Double.NaN;
                 present = false;
                 pressed = false;
             }
             openSeconds = gateOpenSeconds;
-            if (shotArmed && belowRpm > SHOT_DIP_RPM) {
+            if (isShot(belowRpm)) {
                 shots++;
                 shotArmed = false;
-            } else if (!shotArmed && belowRpm < SHOT_REARM_RPM) {
-                shotArmed = true;
+                dipBottom = belowRpm;
+                partPeak = Double.NaN;
             }
             count = volleyStart >= 0 ? Math.max(0, volleyStart - shots) : -1;
             return null;
@@ -241,6 +250,23 @@ public class FourthBallSensor {
         return String.format(java.util.Locale.US, "volley: %d shot%s counted in %.1f s, ball count %s -> %s%s", shots,
                 shots == 1 ? "" : "s", openSeconds, volleyStart < 0 ? "unknown" : String.valueOf(volleyStart),
                 count < 0 ? "unknown" : String.valueOf(count), full ? " (full volley: empty)" : "");
+    }
+
+    /** A ball leaving, from the flywheel's RPM under its target (see SHOTS); keeps the dip's bottom and peak. */
+    private boolean isShot(double belowRpm) {
+        if (belowRpm < SHOT_REARM_RPM) {
+            shotArmed = true;
+            return false;
+        }
+        if (shotArmed) return belowRpm > SHOT_DIP_RPM;
+        if (Double.isNaN(dipBottom)) return false;   // the gate opened with the flywheel slow: wait for the target
+        if (Double.isNaN(partPeak)) {
+            dipBottom = Math.max(dipBottom, belowRpm);
+            if (dipBottom - belowRpm >= SHOT_RISE_RPM) partPeak = belowRpm;
+            return false;
+        }
+        partPeak = Math.min(partPeak, belowRpm);
+        return belowRpm - partPeak >= SHOT_AGAIN_RPM && belowRpm > SHOT_DIP_RPM;
     }
 
     /** The launcher is empty (a test, or a volley outside volley()). */
