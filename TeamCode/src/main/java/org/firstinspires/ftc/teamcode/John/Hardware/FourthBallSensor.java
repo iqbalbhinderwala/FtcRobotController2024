@@ -62,6 +62,11 @@ public class FourthBallSensor {
     public static double READ_MS = 50;
     /** How often the sensor measures: 25, 50 or 100 ms (the SDK's default). Set at INIT. */
     public static int MEASURE_MS = 50;
+    /**
+     * One I2C read per reading instead of the SDK's two (it first asks if there is a new measurement; here a repeated
+     * value is ignored anyway). 2026-12-30: the two cost about 7 ms, 2.3 ms per loop on average (r4201). Same alpha.
+     */
+    public static boolean SHORT_READ = true;
 
     private final NormalizedColorSensor sensor;
     private boolean present;
@@ -109,9 +114,29 @@ public class FourthBallSensor {
         long now = System.nanoTime();
         if ((now - lastReadNs) / 1e6 >= READ_MS) {
             lastReadNs = now;
-            accept(sensor.getNormalizedColors().alpha);
+            accept(readAlpha());
         }
         return present;
+    }
+
+    /** The alpha of getNormalizedColors(); NaN when the read failed. */
+    private double readAlpha() {
+        if (!SHORT_READ || !(sensor instanceof BroadcomColorSensor)) return sensor.getNormalizedColors().alpha;
+        byte[] d = ((BroadcomColorSensor) sensor).read(BroadcomColorSensor.Register.LS_DATA_GREEN, 9);
+        return d == null || d.length < 9 ? Double.NaN : alphaOf(word(d, 0), word(d, 3), word(d, 6));
+    }
+
+    private static int word(byte[] d, int i) {
+        return (d[i] & 0xFF) | (d[i + 1] & 0xFF) << 8;
+    }
+
+    /** BroadcomColorSensorImpl.updateColors()'s alpha from the raw counts (SDK 12.0.0). */
+    static double alphaOf(int green, int blue, int red) {
+        // A failed I2C read comes back as zeros (the SDK then keeps its last value); an empty view is alpha 0.11+
+        if (green == 0 && blue == 0 && red == 0) return Double.NaN;
+        int b = Math.min(65535, (int) (1.55 * blue)), r = Math.min(65535, (int) (1.07 * red));
+        float avg = (float) (r + green + b) / 3;
+        return (float) (-(65535f / (Math.pow(avg, 2) + 65535)) + 1);
     }
 
     /**
